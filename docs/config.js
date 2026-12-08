@@ -1,0 +1,49 @@
+/* ============================================================
+   DAILY HISHAB — settings for YOUR copy of the app.
+   Lines marked  >>> SET <<<  are the ones to fill in (see README.md).
+   With GOOGLE_CLIENT_ID and REGISTRY_URL left empty the app still works:
+   the book is kept on the device only, nothing is locked and no ads are shown.
+   After changing this file, also raise VERSION in sw.js so phones pick it up.
+   ============================================================ */
+window.DH_CONFIG = {
+  VERSION: '1.0',
+
+  /* ---- Google sign-in and Drive sync ---- */
+  GOOGLE_CLIENT_ID: '',     // >>> SET <<< OAuth "Web application" client id, ends with .apps.googleusercontent.com
+  REGISTRY_URL: '',         // >>> SET <<< web-app URL of registry/Registry.gs (ends with /exec)
+  GOOGLE_API_KEY: '',       // >>> SET <<< only needed for staff: lets a staff phone open the book the owner shared
+  GOOGLE_APP_ID: '',        //             your Google Cloud project NUMBER (same purpose)
+
+  /* ---- plans ---- */
+  FREE_PLAN: true,          // false = a License Key is required to use the app
+  UPGRADE_HELP: '',         // >>> SET <<< shown in "Upgrade to Pro", e.g. 'Buy a License Key: WhatsApp 01XXXXXXXXX'
+  PLAY_URL: '',             // >>> SET <<< your Play Store page
+  PRIVACY_URL: 'privacy.html',
+  ANDROID_PACKAGE: '',      // >>> SET <<< your Android Package ID, e.g. 'bd.dailyhishab.app' (so only YOUR app counts as "the app")
+  APP_TOKEN: '',            // optional: a word of 6+ letters; set the app's Start URL to  ./?twa=THAT-WORD
+
+  /* ---- ads (Free plan only; Pro users never load an ad script) ----
+     provider: 'off'  no ads (Pro pages then simply open for Free users)
+               'test' labelled placeholders — use this first to see every placement
+               'gpt'  real ads from Google Ad Manager: fill in the four ad unit paths ('/12345678/dailyhishab_banner') */
+  ADS: {
+    provider: 'off',
+    banner: '',                         // 320×50, bottom of the Dashboard
+    native: '',                         // bottom of every other page
+    interstitial: '',                   // full screen, after an entry is saved
+    rewarded: '',                       // full screen, opens a Pro page
+    PRO_PAGES: ['tax', 'reports'],      // pages a Free user opens with a rewarded ad (Backup, Add staff, Add currency always are)
+    REWARD_SKIP_SECONDS: 5,
+    INTERSTITIAL_AFTER_ENTRY: true,
+    INTERSTITIAL_MIN_GAP_SECONDS: 180,  // Google Play: never one full-screen ad right after another
+    FREE_APP_ONLY: true                 // Free plan works only inside the Android app; Pro works everywhere
+  },
+
+  /* ---- sign-in on the device ---- */
+  STAY_SIGNED_IN: true,     // true = after the first PIN the device opens straight to the Dashboard until Logout / Lock
+  PIN_MAX_FAILS: 5,         // then locked for PIN_LOCK_SECONDS
+  PIN_LOCK_SECONDS: 900,
+
+  /* ---- Google Drive backups kept ---- */
+  BACKUP: { DAILY_KEEP: 30, MONTHLY_KEEP: 12, MANUAL_KEEP: 30 }
+};

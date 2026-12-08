@@ -1,0 +1,486 @@
+// Daily Hishab — everything that changes the book. Each action checks its input, writes, and returns
+// {ok:true, …} or {error:'message for the user'}. Nothing here touches the screen or the network.
+import { S, get, list, put, patch, remove, batch, getD, setting, setSetting } from './store.js';
+import { BASIC_TYPES, IN_TYPES, SIGNED_TYPES, NO_CASH, INV_TYPES, NON_EDITABLE, isLive, accCur, rateOf, typeLabel, refCount, findByName, currencies } from './ledger.js';
+import * as cards from './cards.js';
+import { num, r2, str, lc, uid, today, isDate } from './util.js';
+
+let ctx = { id: '', name: 'system', role: 'Admin' };
+export const setUser = u => { ctx = u || { id: '', name: 'system', role: 'Admin' }; };
+export const user = () => ctx;
+export const isAdmin = () => ctx.role === 'Admin';
+const err = m => ({ error: m });
+const ok = o => Object.assign({ ok: true }, o || {});
+const ACCT_TYPES = ['cash', 'bank', 'mfs', 'wallet', 'cc'];
+export const FEE_CAT = 'Bank & Transfer Charges';
+const NO_FEE = ['add_receivable', 'add_payable', 'adjustment', 'opening_balance'];
+export const feeAllowed = type => NO_FEE.indexOf(type) < 0;
+
+// ------------------------------------------------------------------ entries
+function postTxn(t) {
+  const row = Object.assign({ id: uid('T'), date: today(), desc: '', cat: '', sub: '', acc: '', person: '', prj: '', inv: '', note: '', ref: '', link: '', st: '' }, t);
+  row.amt = r2(row.amt); row.by = row.by || ctx.name; row.at = row.at || new Date().toISOString();
+  Object.keys(row).forEach(k => { if (row[k] === undefined) delete row[k]; });
+  return put('tx', row);
+}
+// The category a fee goes to (by id or name). Created the first time it is needed.
+function feeCatId(v) {
+  if (v && get('cat', v)) return v;
+  const name = str(v) || FEE_CAT, c = findByName(S.B, 'cat', name, x => x.type === 'expense' && !x.parent);
+  return c ? c.id : put('cat', { id: uid('C'), name, type: 'expense', parent: '', budget: 0, color: '#6B7280' }).id;
+}
+// A service fee is its own expense, linked to its entry. Its id is fixed by the entry, so it can never be doubled.
+function postFee(parent, feeBdt, feeCat, fx) {
+  const id = 'F' + parent.id, old = S.B.tx[id];
+  if (!(feeBdt > 0) || !parent.acc) { if (old && isLive(old)) patch('tx', id, { st: 'X' }); return; }
+  postTxn({ id, date: parent.date, desc: 'Service Fee — ' + parent.desc, type: 'expense', cat: feeCatId(feeCat), acc: parent.acc, amt: -feeBdt,
+    fx: fx || undefined, prj: parent.prj || '', link: parent.id, kind: 'fee', at: parent.at });   // same moment as its entry, so lists always show the entry first, its fee right under it
+}
+function specialFee(row, o) {
+  const fee = r2(o && o.fee); if (!(fee > 0) || !row.acc) return;
+  const cur = accCur(S.B, row.acc), r = cur === 'BDT' ? 1 : rateOf(S.B, cur);
+  patch('tx', row.id, { fee: r2(fee * r), feeCat: feeCatId(o.feeCat) });
+  postFee(S.B.tx[row.id], r2(fee * r), o.feeCat, cur === 'BDT' ? null : { c: cur, a: fee, r });
+}
+
+// Check and normalise what the Add Entry form (or the shopping checkout) sends.
+function buildBasic(d) {
+  d = d || {};
+  const B = S.B, type = str(d.type);
+  if (BASIC_TYPES.indexOf(type) < 0) return err('Unsupported type: ' + type);
+  if (!isDate(d.date)) return err('Invalid date');
+  let acct = str(d.acc); const person = str(d.person), prj = str(d.prj), inv = str(d.inv), cur = str(d.cur).toUpperCase() || 'BDT';
+  if (acct && !get('acc', acct)) return err('Account not found');
+  if (person && !get('ppl', person)) return err('Person not found');
+  if (prj && !get('prj', prj)) return err('Project not found');
+  const entered = num(d.amount), signed = SIGNED_TYPES.indexOf(type) >= 0;
+  if (signed ? entered === 0 : Math.abs(entered) <= 0) return err('Enter amount');
+  const bdtOnly = type === 'credit_purchase' || type === 'add_receivable' || type === 'add_payable';
+  let fx = d.fxRaw || null, bdt = Math.abs(entered), rate = 1;
+  if (!fx) {
+    const ac = acct ? accCur(B, acct) : 'BDT';
+    if (ac !== 'BDT' && cur !== ac && NO_CASH.indexOf(type) < 0) return err('That account holds ' + ac + ' — enter the amount in ' + ac);
+    if (cur !== 'BDT') {
+      if (bdtOnly) return err('This entry is recorded in ৳');
+      rate = num(d.rate); if (!(rate > 0)) return err('Enter the ' + cur + ' rate');
+      if (!currencies(B).some(c => c.code === cur)) return err('Currency ' + cur + ' is not set up (Settings → Currencies)');
+      fx = { c: cur, a: Math.abs(entered), r: rate }; bdt = r2(Math.abs(entered) * rate);
+    }
+  } else rate = num(fx.r) || 1;
+  let amount = signed ? (entered < 0 ? -bdt : bdt) : IN_TYPES.indexOf(type) >= 0 ? bdt : -bdt;
+  if (NO_CASH.indexOf(type) >= 0) { acct = ''; if (!person) return err('Select a person'); }
+  if ((type === 'receive_payment' || type === 'make_payment') && !person) return err('Select a person');
+  if (INV_TYPES.indexOf(type) >= 0) { if (!inv) return err('Select an investment'); if (!get('inv', inv)) return err('Investment not found'); }
+  let paid;
+  if (type === 'credit_purchase') {
+    if (!person) return err('Person/Business is mandatory for a credit purchase');
+    paid = r2(Math.min(Math.max(num(d.paid), 0), bdt));
+    if (paid > 0 && !acct) return err('Select the account you paid from');
+    if (paid === 0) acct = '';
+    amount = -bdt;
+  } else if (!acct && ['income', 'expense', 'receive_payment', 'make_payment', 'advance_payment', 'pay_bill', 'profit_received', 'capital_withdrawal', 'opening_balance', 'adjustment'].indexOf(type) >= 0) return err('Select an account');
+  let cat = str(d.cat), sub = str(d.sub);
+  if (INV_TYPES.indexOf(type) >= 0) { cat = ''; sub = ''; }
+  if (cat && !get('cat', cat)) return err('Category not found');
+  if (sub) { const sc = get('cat', sub); if (!sc || sc.parent !== cat) sub = ''; }
+  let fee = Math.max(0, num(d.fee)), feeFx = null;
+  if (!feeAllowed(type) || !acct) fee = 0;
+  if (fee > 0 && fx && fx.c !== 'BDT' && !d.feeIsBdt) { feeFx = { c: fx.c, a: fee, r: rate }; fee = r2(fee * rate); }
+  const t = { date: d.date, desc: str(d.desc) || typeLabel(type), type, cat, sub, acc: acct, amt: amount, person, prj, inv,
+    note: str(d.note), ref: str(d.ref), fee: r2(fee), feeCat: fee > 0 ? feeCatId(d.feeCat) : '' };
+  if (fx) t.fx = fx; if (paid !== undefined) t.paid = paid;
+  return { t, feeFx };
+}
+export function addEntry(d) {
+  const b = buildBasic(d); if (b.error) return b;
+  return batch(() => { const row = postTxn(Object.assign(b.t, d.id ? { id: d.id } : {})); postFee(row, row.fee, row.feeCat, b.feeFx); return ok({ id: row.id }); });
+}
+export function addTransfer(d) {
+  d = d || {};
+  const B = S.B, from = str(d.from), to = str(d.to), amt = Math.abs(num(d.amount)), fee = Math.max(0, num(d.fee));
+  if (!isDate(d.date)) return err('Invalid date');
+  if (!from || !to) return err('Select both accounts');
+  if (from === to) return err('Same account');
+  if (!get('acc', from) || !get('acc', to)) return err('Account not found');
+  if (amt <= 0) return err('Enter amount');
+  const fc = accCur(B, from), tc = accCur(B, to), rate = num(d.rate);
+  let recv = amt, r = fc === 'BDT' ? 1 : rateOf(B, fc);
+  if (fc !== tc) {
+    if (rate <= 0) return err('Enter exchange rate');
+    r = fc === 'BDT' ? 1 : rate;
+    recv = fc === 'BDT' ? amt / rate : tc === 'BDT' ? amt * rate : amt * rate / (rateOf(B, tc) || 1);
+    if (num(d.recv) > 0) recv = num(d.recv);
+  }
+  return batch(() => {
+    const row = postTxn({ id: uid('TRF'), date: d.date, desc: str(d.desc) || 'Transfer', type: 'transfer', acc: from, to, amt: -r2(amt * r),
+      fx: fc !== 'BDT' ? { c: fc, a: amt, r } : undefined, recv: r2(recv), rate: fc !== tc ? rate : undefined, note: str(d.note), ref: str(d.ref),
+      fee: fee > 0 ? r2(fee * r) : 0, feeCat: fee > 0 ? feeCatId(d.feeCat) : '' });
+    if (fee > 0) postFee(row, r2(fee * r), d.feeCat, fc !== 'BDT' ? { c: fc, a: fee, r } : null);
+    return ok({ id: row.id });
+  });
+}
+export function editEntry(id, d) {
+  if (!isAdmin()) return err('Only an Admin can edit entries');
+  const orig = S.B.tx[id]; if (!orig || !isLive(orig)) return err('This entry cannot be edited');
+  if (NON_EDITABLE.indexOf(orig.type) >= 0) return err(typeLabel(orig.type) + ' entries cannot be edited — reverse it and enter it again.');
+  const reason = str(d && d.reason); if (!reason) return err('Enter a reason for this edit');
+  const b = buildBasic(d); if (b.error) return b;
+  const hist = (orig.hist || []).concat([{ at: new Date().toISOString(), by: ctx.name, reason,
+    prev: { amt: orig.amt, date: orig.date, desc: orig.desc, cat: orig.cat, acc: orig.acc, person: orig.person, note: orig.note } }]);
+  return batch(() => {
+    const row = put('tx', Object.assign({}, b.t, { id, st: '', edited: 1, hist, by: orig.by, at: orig.at, link: orig.link || '', kind: orig.kind, batch: orig.batch }));
+    Object.keys(row).forEach(k => { if (row[k] === undefined) delete row[k]; });
+    postFee(row, row.fee, row.feeCat, b.feeFx);
+    return ok({ id });
+  });
+}
+export function reverseEntry(id) {
+  if (!isAdmin()) return err('Only an Admin can reverse entries');
+  const t = S.B.tx[id]; if (!t || t.d) return err('Not found');
+  if (t.st === 'R') return err('Already reversed');
+  if (t.st === 'X') return err('This entry was replaced by an edit');
+  const linked = t.link ? list('tx').filter(x => x.link === t.link && isLive(x)) : [];
+  if (t.type === 'loan_given' || t.type === 'loan_received') {
+    const n = linked.filter(x => x.type === 'loan_repay_received' || x.type === 'loan_repay_paid').length;
+    if (n) return err('Reverse the ' + n + ' repayment(s) of this loan first');
+  }
+  if (t.type === 'new_deposit' && linked.some(x => x.type === 'deposit_withdrawal')) return err('Reverse the withdrawal of this deposit first');
+  if (t.type === 'new_fdr' && linked.some(x => x.type === 'fdr_interest' || x.type === 'deposit_withdrawal')) return err('Reverse the interest and withdrawal entries of this FDR first');
+  return batch(() => {
+    const stamp = { st: 'R', revAt: new Date().toISOString(), revBy: ctx.name };
+    patch('tx', id, stamp);
+    list('tx').forEach(f => { if (f.link === id && f.kind === 'fee' && isLive(f)) patch('tx', f.id, stamp); });
+    emiSync();
+    return ok();
+  });
+}
+// Put an entry (and its fee) on a project. Only the project changes — no balance moves.
+export function setProject(id, prj) {
+  if (!isAdmin()) return err('Only an Admin can do this');
+  const t = S.B.tx[id]; if (!t || !isLive(t)) return err('Entry not found');
+  if (prj && !get('prj', prj)) return err('Project not found');
+  return batch(() => { patch('tx', id, { prj: prj || '' }); list('tx').forEach(f => { if (f.link === id && f.kind === 'fee') patch('tx', f.id, { prj: prj || '' }); }); return ok(); });
+}
+export function settleNet(personId) {
+  const p = get('ppl', personId), d = getD().ppl[personId]; if (!p || !d) return err('Person not found');
+  const amt = r2(Math.min(d.recv, d.pay)); if (amt <= 0) return err('No overlap to net off');
+  postTxn({ id: uid('STL'), desc: 'Net Settlement with ' + p.name, type: 'settlement', amt: 0, net: amt, person: personId, note: 'Netted ' + amt + ' of receivable against payable' });
+  return ok({ amount: amt });
+}
+
+// ------------------------------------------------------------------ deposits, FDR, loans
+const validAcc = a => !a || !!get('acc', a);
+export function addSaving(kind, d) {
+  d = d || {}; const fdr = kind === 'fdr', name = str(d.name), p = Math.abs(num(d.principal));
+  if (!name) return err('Enter a name');
+  if (p <= 0) return err('Enter the principal amount');
+  if (!validAcc(d.acc)) return err('Account not found');
+  if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ৳ account');
+  const opened = isDate(d.opened) ? d.opened : isDate(d.date) ? d.date : today();
+  return batch(() => {
+    const rec = put(fdr ? 'fdr' : 'dep', { id: uid(fdr ? 'FDR' : 'DEP'), name, bank: str(d.bank), principal: p, rate: num(d.rate), opened, maturity: isDate(d.maturity) ? d.maturity : '' });
+    const row = postTxn({ date: opened, desc: (fdr ? 'New FDR: ' : 'New Deposit: ') + name, type: fdr ? 'new_fdr' : 'new_deposit', acc: str(d.acc), amt: -p, link: rec.id });
+    specialFee(row, d);
+    return ok({ id: rec.id });
+  });
+}
+export function withdrawSaving(id, d) {
+  d = d || {}; const coll = get('dep', id) ? 'dep' : get('fdr', id) ? 'fdr' : '', D = getD();
+  if (!coll) return err('Deposit not found');
+  if (D[coll][id].status !== 'Active') return err('It is not active');
+  if (!d.acc || !get('acc', d.acc)) return err('Select the account that receives the money');
+  const principal = D[coll][id].principal, amt = Math.abs(num(d.amount)) || principal, name = get(coll, id).name;
+  return batch(() => {
+    const row = postTxn({ date: isDate(d.date) ? d.date : today(), desc: (coll === 'fdr' ? 'FDR Encashed: ' : 'Deposit Withdrawal: ') + name, type: 'deposit_withdrawal', acc: d.acc, amt, principal, link: id });
+    specialFee(row, d); return ok();
+  });
+}
+export function fdrInterest(id, d) {
+  d = d || {}; if (!get('fdr', id)) return err('FDR not found');
+  const amt = Math.abs(num(d.amount)); if (amt <= 0) return err('Enter amount');
+  if (!d.acc || !get('acc', d.acc)) return err('Select the account');
+  return batch(() => { const row = postTxn({ date: isDate(d.date) ? d.date : today(), desc: 'FDR Interest: ' + get('fdr', id).name, type: 'fdr_interest', acc: d.acc, amt, link: id }); specialFee(row, d); return ok(); });
+}
+export function addLoan(d) {
+  d = d || {}; const name = str(d.name), amt = Math.abs(num(d.amount)), person = str(d.person), type = d.type === 'received' ? 'received' : 'given';
+  if (!name) return err('Enter loan name');
+  if (amt <= 0) return err('Enter amount');
+  if (!person || !get('ppl', person)) return err('Select a person');
+  if (!validAcc(d.acc)) return err('Account not found');
+  if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ৳ account');
+  const date = isDate(d.date) ? d.date : today();
+  return batch(() => {
+    const rec = put('loan', { id: uid('LN'), name, type, person, amount: amt, date, due: isDate(d.due) ? d.due : '', rate: num(d.rate) });
+    const row = postTxn({ date, desc: (type === 'given' ? 'Loan Given: ' : 'Loan Received: ') + name, type: type === 'given' ? 'loan_given' : 'loan_received', acc: str(d.acc), amt: type === 'given' ? -amt : amt, person, link: rec.id });
+    specialFee(row, d); return ok({ id: rec.id });
+  });
+}
+export function repayLoan(id, d) {
+  d = d || {}; const l = get('loan', id), D = getD(); if (!l) return err('Loan not found');
+  if (D.loan[id].status !== 'Active') return err('Loan is not active');
+  if (!validAcc(d.acc)) return err('Account not found');
+  const amt = Math.abs(num(d.amount)), left = r2(num(l.amount) - D.loan[id].paid);
+  if (amt <= 0) return err('Enter amount');
+  if (amt > left + 0.005) return err('Repayment exceeds the remaining ' + left);
+  const given = l.type === 'given';
+  return batch(() => {
+    const row = postTxn({ date: isDate(d.date) ? d.date : today(), desc: 'Loan Repayment: ' + l.name, type: given ? 'loan_repay_received' : 'loan_repay_paid', acc: str(d.acc), amt: given ? amt : -amt, person: l.person, link: id });
+    specialFee(row, d); return ok();
+  });
+}
+
+// ------------------------------------------------------------------ master data
+const taken = (coll, name, skipId, extra) => { const r = findByName(S.B, coll, name, x => x.id !== skipId && (!extra || extra(x))); return !!r; };
+export function addAccount(d) {
+  d = d || {}; const name = str(d.name); if (!name) return err('Name required');
+  if (taken('acc', name)) return err('"' + name + '" already exists');
+  const type = ACCT_TYPES.indexOf(d.type) >= 0 ? d.type : 'bank', cur = str(d.cur).toUpperCase() || 'BDT';
+  if (cur !== 'BDT' && !currencies(S.B).some(c => c.code === cur)) return err('Add the currency ' + cur + ' in Settings first');
+  return batch(() => {
+    const a = put('acc', { id: uid('A'), name, type, cur, icon: d.icon || { cash: '💵', mfs: '📱', wallet: '🌐', cc: '💳' }[type] || '🏦', color: d.color || '#2563EB', st: 'Active',
+      limit: type === 'cc' ? num(d.limit) || '' : '', sday: type === 'cc' ? parseInt(d.sday, 10) || '' : '', dday: type === 'cc' ? parseInt(d.dday, 10) || '' : '' });
+    const ob = num(d.balance);
+    if (ob !== 0) { const r = rateOf(S.B, cur); postTxn({ desc: 'Opening balance — ' + name, type: 'opening_balance', acc: a.id, amt: cur === 'BDT' ? ob : r2(ob * r), fx: cur === 'BDT' ? undefined : { c: cur, a: Math.abs(ob), r } }); }
+    return ok({ id: a.id });
+  });
+}
+export function addPerson(d) { d = d || {}; const name = str(d.name); if (!name) return err('Name required'); if (taken('ppl', name)) return err('"' + name + '" already exists');
+  return ok({ id: put('ppl', { id: uid('P'), name, type: d.type === 'Business' ? 'Business' : 'Individual', contact: str(d.contact), color: d.color || '#4F46E5', st: 'Active' }).id }); }
+export function addCategory(d) {
+  d = d || {}; const name = str(d.name), type = d.type === 'income' ? 'income' : 'expense', parent = str(d.parent);
+  if (!name) return err('Name required');
+  if (parent) { const p = get('cat', parent); if (!p || p.type !== type || p.parent) return err('Choose the Category first'); }
+  if (taken('cat', name, '', x => x.type === type && (x.parent || '') === parent)) return err('"' + name + '" already exists');
+  return ok({ id: put('cat', { id: uid('C'), name, type, parent, budget: num(d.budget), color: d.color || '#6B7280' }).id });
+}
+export function addProject(d) { d = d || {}; const name = str(d.name); if (!name) return err('Name required'); if (taken('prj', name)) return err('"' + name + '" already exists');
+  return ok({ id: put('prj', { id: uid('J'), name, type: str(d.type) || 'General', st: 'Active', investment: num(d.investment) }).id }); }
+export function addInvestment(d) {
+  d = d || {}; const name = str(d.name); if (!name) return err('Name required'); if (taken('inv', name)) return err('"' + name + '" already exists');
+  return batch(() => {
+    const v = put('inv', { id: uid('I'), name, gain: 0, st: 'Active' }), cap = num(d.capital);
+    if (cap > 0) postTxn({ desc: 'Initial capital — ' + name, type: 'new_investment', inv: v.id, amt: -cap, note: 'Initial capital (no cash movement)' });
+    return ok({ id: v.id });
+  });
+}
+const EDITABLE = { cat: ['name', 'budget', 'color'], acc: ['name', 'type', 'cur', 'icon', 'color', 'st', 'limit', 'sday', 'dday'], ppl: ['name', 'type', 'contact', 'color', 'st'],
+  inv: ['name', 'st'], prj: ['name', 'type', 'st', 'investment'], dep: ['name', 'bank', 'rate', 'maturity'], fdr: ['name', 'bank', 'rate', 'maturity'], loan: ['name', 'due', 'rate'] };
+export function updateMaster(coll, id, d) {
+  const fields = EDITABLE[coll], item = get(coll, id); if (!fields) return err('Not allowed'); if (!item) return err('Not found');
+  const u = {}; fields.forEach(k => { if (d[k] !== undefined) u[k] = typeof d[k] === 'string' ? d[k].trim() : d[k]; });
+  if (u.name !== undefined) {
+    if (!u.name) return err('Name cannot be empty');
+    if (taken(coll, u.name, id, coll === 'cat' ? x => x.type === item.type && (x.parent || '') === (item.parent || '') : null)) return err('"' + u.name + '" already exists');
+  }
+  if (coll === 'acc') {
+    if (u.type !== undefined && ACCT_TYPES.indexOf(u.type) < 0) return err('Unknown account type');
+    if (u.cur !== undefined) { u.cur = String(u.cur).toUpperCase() || 'BDT'; if (u.cur !== (item.cur || 'BDT') && refCount(S.B, getD(), 'acc', id) > 0) return err('Cannot change the currency of an account that has entries'); }
+    if ((u.limit !== undefined || u.sday !== undefined || u.dday !== undefined) && !isAdmin()) return err('Only the owner/admin can change card settings');
+    if (u.limit !== undefined && u.limit !== '' && !(num(u.limit) >= 0 && num(u.limit) <= 1e10)) return err('Enter a valid credit limit');
+    for (const k of ['sday', 'dday']) if (u[k] !== undefined && u[k] !== '') { u[k] = parseInt(u[k], 10); if (!(u[k] >= 1 && u[k] <= 31)) return err((k === 'sday' ? 'Statement day' : 'Payment due day') + ' must be 1–31'); }
+  }
+  if (coll === 'inv' && d.value !== undefined && d.value !== '') u.gain = r2(num(d.value) - getD().inv[id].cap);
+  ['budget', 'investment', 'rate'].forEach(k => { if (u[k] !== undefined) u[k] = num(u[k]); });
+  patch(coll, id, u); return ok();
+}
+export function deleteMaster(coll, id) {
+  if (!isAdmin()) return err('Only an Admin can delete');
+  const item = get(coll, id); if (!EDITABLE[coll] || !item) return err('Not found');
+  const n = refCount(S.B, getD(), coll, id);
+  if (n > 0) return err('Cannot delete: used by ' + n + ' active entr' + (n > 1 ? 'ies' : 'y') + '. Reverse them first or rename instead.');
+  if (coll === 'cat' && list('cat').some(c => c.parent === id)) return err('Delete its sub-categories first');
+  remove(coll, id); return ok();
+}
+export function saveCurrencies(listIn) {
+  if (!isAdmin()) return err('Only an Admin can change currencies');
+  if (!Array.isArray(listIn)) return err('Invalid list');
+  const seen = {}, clean = [];
+  for (const c0 of listIn) {
+    const c = c0 || {}, code = str(c.code).toUpperCase();
+    if (!/^[A-Z]{3}$/.test(code) || code === 'BDT') return err('Invalid currency code: ' + code);
+    if (seen[code]) return err('Duplicate currency ' + code);
+    if (num(c.rate) <= 0) return err(code + ' rate must be more than 0');
+    seen[code] = 1; clean.push({ code, symbol: str(c.symbol).slice(0, 4) || code, name: str(c.name).slice(0, 40) || code, rate: num(c.rate) });
+  }
+  const used = list('acc').find(a => (a.cur || 'BDT') !== 'BDT' && !seen[a.cur]);
+  if (used) return err('Currency ' + used.cur + ' is used by account "' + used.name + '"');
+  setSetting('currencies', clean); return ok();
+}
+export function saveTax(v) { setSetting('tax', v || {}); return ok(); }
+
+// ------------------------------------------------------------------ shopping list
+export function shopStatus(it) { if (it.st === 'P') return 'PURCHASED'; if (!it.checked) return 'DRAFT'; return num(it.price) > 0 && it.cat ? 'READY' : 'SELECTED'; }
+const clip = (s, n) => str(s).replace(/\s+/g, ' ').slice(0, n);
+export function shopAdd(name, note) {
+  name = clip(name, 80); if (!name) return err('Enter an item name');
+  const items = list('shop'); if (items.filter(i => i.st !== 'P').length >= 300) return err('The list is full (300 items)');
+  const sort = items.reduce((m, i) => Math.max(m, num(i.sort)), 0) + 1;
+  return ok({ item: put('shop', { id: uid('S'), name, note: clip(note, 200), qty: '', price: '', cat: '', sub: '', checked: false, sort, st: '', by: ctx.name, at: new Date().toISOString() }) });
+}
+export function shopUpdate(id, p) {
+  const it = get('shop', id); if (!it) return err('Item not found (it may have been deleted on another device)');
+  if (it.st === 'P') return err('This item was already purchased');
+  const u = {};
+  if (p.name !== undefined) { u.name = clip(p.name, 80); if (!u.name) return err('Item name cannot be empty'); }
+  if (p.note !== undefined) u.note = clip(p.note, 200);
+  if (p.qty !== undefined) u.qty = clip(p.qty, 40);
+  if (p.checked !== undefined) u.checked = !!p.checked;
+  if (p.price !== undefined) { if (p.price === '' || p.price === null) u.price = ''; else { u.price = r2(p.price); if (!(u.price > 0) || u.price > 1e9) return err('Enter a valid price'); } }
+  if (p.cat !== undefined) { if (p.cat) { const c = get('cat', p.cat); if (!c || c.type !== 'expense' || c.parent) return err('Unknown expense category'); } u.cat = p.cat || ''; if (p.sub === undefined && u.cat !== it.cat) u.sub = ''; }
+  if (p.sub !== undefined) { if (p.sub) { const s = get('cat', p.sub), cat = u.cat !== undefined ? u.cat : it.cat; if (!s || !s.parent) return err('Unknown sub-category'); if (s.parent !== cat) u.cat = s.parent; } u.sub = p.sub || ''; }
+  return ok({ item: patch('shop', id, u) });
+}
+export function shopDelete(id) { const it = get('shop', id); if (!it) return ok(); if (it.st === 'P') return err('Purchased items stay in Shopping History'); remove('shop', id); return ok(); }
+// Split `paid` across prices in proportion, exact to the poisha (caps = the most each may take).
+export function allocate(prices, paid, caps) {
+  let total = 0; prices.forEach(p => { total += Math.round(p * 100); });
+  const cap = (caps || prices).map(c => Math.max(0, Math.round(c * 100))), paidC = Math.round(paid * 100), out = []; let used = 0;
+  prices.forEach((p, i) => { const c = total ? Math.min(cap[i], Math.floor(Math.round(p * 100) * paidC / total)) : 0; out.push(c); used += c; });
+  for (let i = 0; used < paidC && i < prices.length; i++) { const add = Math.min(cap[i] - out[i], paidC - used); out[i] += add; used += add; }
+  return out.map(c => c / 100);
+}
+const qtyLabel = q => { q = str(q); if (!q || q === '1') return ''; return /^\d+(\.\d+)?$/.test(q) ? ' × ' + q : ' (' + q + ')'; };
+// Work out a checkout without saving it (the review screen shows this); save = true records it.
+export function shopCheckout(spec, save) {
+  spec = spec || {}; const B = S.B;
+  const ids = (spec.itemIds || []).map(String); if (!ids.length) return err('Select at least one purchased item');
+  const items = [];
+  for (const id of ids) { const it = get('shop', id); if (!it) return err('An item was deleted on another device.'); if (it.st === 'P') return err('"' + it.name + '" was already purchased'); if (shopStatus(it) !== 'READY') return err('Enter the price and category for "' + it.name + '"'); items.push(it); }
+  const type = spec.type; if (['paid', 'credit', 'partial'].indexOf(type) < 0) return err('Choose the purchase type');
+  if (!isDate(spec.date)) return err('Choose the purchase date');
+  const cur = str(spec.cur).toUpperCase() || 'BDT'; let rate = 1;
+  if (cur !== 'BDT') { if (!currencies(B).some(c => c.code === cur)) return err('Currency ' + cur + ' is not set up (Settings → Currencies)'); rate = num(spec.rate); if (!(rate > 0)) return err('Enter the exchange rate (1 ' + cur + ' = ৳ …)'); }
+  const prices = items.map(x => num(x.price)), gross = r2(prices.reduce((a, b) => a + b, 0));
+  const dType = spec.discountType === 'percent' ? 'percent' : 'amount', dVal = Math.max(0, r2(spec.discount));
+  if (dType === 'percent' && dVal >= 100) return err('The discount must be less than 100%');
+  const disc = dType === 'percent' ? r2(gross * dVal / 100) : dVal;
+  if (disc > 0 && disc > r2(gross - 0.01 * items.length)) return err('The discount must be less than the total');
+  const dPlan = disc > 0 ? allocate(prices, disc, prices.map(p => r2(p - 0.01))) : prices.map(() => 0), nets = prices.map((p, j) => r2(p - dPlan[j])), total = r2(gross - disc);
+  const paid = type === 'paid' ? total : type === 'credit' ? 0 : r2(spec.paid);
+  if (type === 'partial' && !(paid > 0 && paid < total)) return err('For a partial payment, the amount paid must be more than 0 and less than ' + total);
+  const person = str(spec.person); let account = str(spec.acc);
+  if (type !== 'paid' && !person) return err('Choose who you bought from — the due is recorded against them');
+  if (person && !get('ppl', person)) return err('Person not found');
+  let ac = 'BDT';
+  if (paid > 0) {
+    if (!account) return err('Choose the account you paid from');
+    const a = get('acc', account); if (!a) return err('Account not found'); if (a.st === 'Inactive') return err('That account is inactive');
+    ac = accCur(B, account);
+    if (ac !== 'BDT' && ac !== cur) return err('That account holds ' + ac + '. Pay from a ৳ account or a ' + cur + ' account.');
+    if (ac !== 'BDT' && type !== 'paid') return err('Credit and partial purchases record the due in ৳ — pay the part paid now from a ৳ account.');
+  } else account = '';
+  const emi = spec.emi && parseInt(spec.emi.months, 10) > 0 ? spec.emi : null;
+  if (emi) {
+    if (type !== 'paid') return err('EMI is for fully paid credit card purchases');
+    const card = get('acc', account); if (!card || card.type !== 'cc') return err('EMI needs a credit card as the payment account');
+    if (ac !== 'BDT') return err('EMI is available for ৳ credit cards');
+    const te = cards.validTerms(emi); if (te) return err(te);
+  }
+  const fee = Math.max(0, r2(spec.fee)); if (fee > 0 && !account) return err('A service fee needs the account it was paid from');
+  const prj = str(spec.prj); if (prj && !get('prj', prj)) return err('Project not found');
+  const plan = allocate(nets, paid);
+  const rows = items.map((x, j) => ({ x, net: nets[j], disc: dPlan[j], priceBdt: r2(nets[j] * rate), paidBdt: r2(plan[j] * rate) }));
+  const totalBdt = r2(rows.reduce((a, r) => a + r.priceBdt, 0)), paidBdt = r2(rows.reduce((a, r) => a + r.paidBdt, 0));
+  const sum = { gross, disc, total, paid, due: r2(total - paid), cur, rate, totalBdt, paidBdt, dueBdt: r2(totalBdt - paidBdt), fee, feeBdt: r2(fee * rate), rows };
+  if (!save) return ok({ summary: sum });
+  const bid = spec.batchId || uid('B');
+  if (get('shopb', bid)) return ok({ batchId: bid, already: true });
+  const built = [];
+  for (const r of rows) {                     // every entry is checked before anything is written
+    const it = r.x, due = r2(r.priceBdt - r.paidBdt);
+    const note = [it.qty ? 'Qty: ' + it.qty : '', r.disc > 0 ? 'Discount: ' + r.disc + ' (price ' + r2(it.price) + ')' : '', it.note, clip(spec.note, 200)].filter(Boolean).join(' | ');
+    const b = buildBasic({ type: due > 0 ? 'credit_purchase' : 'expense', date: spec.date, desc: it.name + qtyLabel(it.qty), cat: it.cat, sub: it.sub, acc: r.paidBdt > 0 ? account : '',
+      amount: r.priceBdt, person, prj, note, ref: clip(spec.ref, 100) || bid, paid: r.paidBdt, fxRaw: cur !== 'BDT' ? { c: cur, a: r.net, r: rate } : null });
+    if (b.error) return b;
+    built.push(b.t);
+  }
+  return batch(() => {
+    const now = new Date().toISOString(), txIds = [];
+    rows.forEach((r, j) => {
+      const it = r.x, row = postTxn(Object.assign(built[j], { id: 'SHP' + it.id, batch: bid })); txIds.push(row.id);
+      patch('shop', it.id, { st: 'P', batch: bid, txn: row.id, date: spec.date, priceBdt: r.priceBdt, paidBdt: r.paidBdt, disc: r.disc, purchasedAt: now });
+    });
+    if (fee > 0) { const parent = S.B.tx[txIds[0]]; patch('tx', parent.id, { fee: sum.feeBdt, feeCat: feeCatId(spec.feeCat) }); postFee(S.B.tx[parent.id], sum.feeBdt, spec.feeCat, cur !== 'BDT' ? { c: cur, a: fee, r: rate } : null); }
+    let emiNote = '';
+    if (emi) { const e = emiCreate('EP' + bid, account, txIds, emi, { desc: items.length === 1 ? items[0].name : items.length + ' items', date: spec.date, batch: bid }); if (e.error) emiNote = e.error; }
+    put('shopb', { id: bid, date: spec.date, type, acc: account, person, count: items.length, total: totalBdt, paid: paidBdt, due: sum.dueBdt, note: clip(spec.note, 200), cur, rate, fee, feeBdt: sum.feeBdt,
+      prj, ref: clip(spec.ref, 100), disc, dType, dVal, emi: emi ? 'EP' + bid : '', by: ctx.name, at: now });
+    return ok({ batchId: bid, summary: sum, emiNote });
+  });
+}
+
+// ------------------------------------------------------------------ EMI plans
+export function emiCreate(planId, cardId, txnIds, terms, opts) {
+  opts = opts || {}; const e = cards.validTerms(terms); if (e) return err(e);
+  const card = get('acc', cardId); if (!card || card.type !== 'cc') return err('Choose a credit card');
+  if (accCur(S.B, cardId) !== 'BDT') return err('EMI is available for ৳ credit cards');
+  if (S.B.emi[planId] && !S.B.emi[planId].d) return ok({ planId, already: true });
+  const busy = {}; list('emi').forEach(p => { if ((p.st || 'Active') === 'Active') (p.txns || []).forEach(x => { busy[x] = 1; }); });
+  let principal = 0, first = null; const items = [];
+  for (const id of txnIds) {
+    const t = S.B.tx[id]; if (!t || !isLive(t)) return err('A purchase was not found or was reversed');
+    if (t.type !== 'expense') return err('Only card expenses can be converted to EMI');
+    if (t.acc !== cardId) return err('"' + t.desc + '" was not paid with ' + card.name);
+    if (busy[id]) return err('"' + t.desc + '" is already on an EMI plan');
+    const a = r2(Math.abs(num(t.amt))); principal = r2(principal + a); items.push({ name: t.desc || '', principal: a, txn: id });
+    if (!first || t.date < first) first = t.date;
+  }
+  if (!(principal > 0)) return err('Nothing to convert');
+  const date = opts.date || first, fb = cards.firstBill(date, card.sday), months = parseInt(terms.months, 10), fee = r2(terms.fee);
+  return batch(() => {
+    const plan = { id: planId, acc: cardId, desc: String(opts.desc || (items.length === 1 ? items[0].name : items.length + ' items')).slice(0, 120), txns: items.map(x => x.txn), batch: opts.batch || '',
+      date, first: fb.date, day: fb.day, months, principal, rate: r2(terms.rate), inst: cards.installment(principal, months, terms.rate), fee, feeTxn: '', intCat: feeCatId(terms.intCat), st: 'Active', closed: '', items, warn: '', by: ctx.name };
+    if (fee > 0) { plan.feeTxn = 'EMF' + planId; if (!S.B.tx[plan.feeTxn]) postTxn({ id: plan.feeTxn, date, desc: 'EMI processing fee — ' + plan.desc, type: 'expense', cat: plan.intCat, acc: cardId, amt: -fee, ref: planId, kind: 'emi' }); }
+    put('emi', plan); emiSync();
+    return ok({ planId });
+  });
+}
+export function emiCreateFor(txnIds, terms) { const t = S.B.tx[txnIds[0]], card = t && get('acc', t.acc); if (!card || card.type !== 'cc') return err('This purchase was not paid with a credit card'); return emiCreate('EP' + txnIds[0], card.id, txnIds, terms, { desc: terms.desc }); }
+// Post the interest of every instalment already billed (fixed ids: never twice), finish completed plans, stop plans whose purchase was reversed.
+export function emiSync(now) {
+  const day = now || today(); let posted = 0;
+  batch(() => list('emi').filter(p => (p.st || 'Active') === 'Active').forEach(p => {
+    const links = p.txns || [], gone = links.filter(id => !isLive(S.B.tx[id]));
+    if (links.length && gone.length === links.length) { patch('emi', p.id, { st: 'Cancelled', closed: day, warn: 'Purchase was reversed' }); return; }
+    if (gone.length && !p.warn) patch('emi', p.id, { warn: 'Part of the purchase was reversed — check the plan' });
+    const st = cards.emiState(p, day);
+    st.schedule.slice(0, st.billed).forEach(x => {
+      const id = 'EMI' + p.id + '-' + x.k; if (!(x.interest > 0) || S.B.tx[id]) return;
+      postTxn({ id, date: x.date, desc: 'EMI interest — ' + p.desc + ' (' + x.k + '/' + st.months + ')', type: 'expense', cat: p.intCat, acc: p.acc, amt: -x.interest, ref: p.id, kind: 'emi', by: 'emi-auto' }); posted++;
+    });
+    if (st.done) patch('emi', p.id, { st: 'Completed', closed: st.lastDate });
+  }));
+  return { posted };
+}
+export function emiClose(id) { const p = get('emi', id); if (!p) return err('Plan not found'); if ((p.st || 'Active') !== 'Active') return err('This plan is already ' + String(p.st).toLowerCase()); emiSync(); patch('emi', id, { st: 'Closed', closed: today() }); return ok(); }
+export function emiDelete(id) {
+  const p = get('emi', id); if (!p) return err('Plan not found'); if (p.st === 'Cancelled') return ok();
+  if (cards.emiState(p, today()).billed > 0) return err('Instalments were already billed — use "Close early" instead');
+  return batch(() => { if (p.feeTxn && isLive(S.B.tx[p.feeTxn])) patch('tx', p.feeTxn, { st: 'R', revAt: new Date().toISOString(), revBy: ctx.name }); patch('emi', id, { st: 'Cancelled', closed: today(), warn: 'Deleted by ' + ctx.name }); return ok(); });
+}
+
+// ------------------------------------------------------------------ a new book
+const SEED_ACC = [['Cash', 'cash', 'BDT', '💵', '#059669'], ['bKash', 'mfs', 'BDT', '📱', '#E11D48'], ['Nagad', 'mfs', 'BDT', '📱', '#D97706'], ['Payoneer', 'wallet', 'USD', '🌐', '#D97706'], ['Wise', 'wallet', 'USD', '🌐', '#059669']];
+const SEED_CAT = { income: [['Salary', '#059669', ['Monthly', 'Bonus', 'Overtime']], ['Freelance', '#2563EB', ['Web Dev', 'Consulting', 'Writing']], ['Business Income', '#7C3AED', ['Sales', 'Commission', 'Service']],
+  ['Investment Profit', '#D97706', ['Dividend', 'Interest', 'Capital Gain']], ['Project Income', '#0891B2', []], ['Gift', '#EC4899', []], ['Donation', '#9333EA', []], ['Other Income', '#9CA3AF', []]],
+  expense: [['Food', '#E11D48', ['Breakfast', 'Lunch', 'Dinner', 'Snacks', 'কাঁচা বাজার']], ['Transport', '#D97706', []], ['Shopping', '#7C3AED', []], ['Utilities', '#2563EB', []], ['Business Expenses', '#059669', []],
+  ['Office Expenses', '#4F46E5', []], [FEE_CAT, '#6B7280', []], ['MFS Charges', '#6B7280', []], ['Education', '#0891B2', []], ['Medical', '#DC2626', ['Medicine', 'Doctor', 'Hospital']], ['Rent', '#7C3AED', []],
+  ['Household', '#6B7280', []], ['Project Expense', '#0891B2', ['Team Payment']], ['Gift', '#EC4899', []], ['Donation', '#9333EA', []], ['Other Expenses', '#9CA3AF', []]] };
+export function createBook(name, withDefaults = true) {
+  return batch(() => {
+    const id = uid('BK');
+    setSetting('book', { id, name: name || 'Daily Hishab', created: new Date().toISOString(), schema: 1 });
+    setSetting('currencies', [{ code: 'USD', symbol: '$', name: 'US Dollar', rate: 120 }]);
+    if (withDefaults) {
+      SEED_ACC.forEach(a => put('acc', { id: uid('A'), name: a[0], type: a[1], cur: a[2], icon: a[3], color: a[4], st: 'Active', limit: '', sday: '', dday: '' }));
+      Object.keys(SEED_CAT).forEach(type => SEED_CAT[type].forEach(c => { const p = put('cat', { id: uid('C'), name: c[0], type, parent: '', budget: 0, color: c[1] }); c[2].forEach(s => put('cat', { id: uid('C'), name: s, type, parent: p.id, budget: 0, color: c[1] })); }));
+    }
+    return id;
+  });
+}
+export function saveUser(u) {
+  if (!str(u.name)) return err('Name required');
+  const email = lc(u.email);
+  if (email && list('usr').some(x => x.id !== u.id && lc(x.email) === email)) return err('That Google account is already a user of this book');
+  return ok({ user: put('usr', Object.assign({ id: uid('U'), role: 'Accountant', st: 'Active', at: new Date().toISOString() }, u, { name: str(u.name), email })) });
+}

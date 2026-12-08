@@ -1,0 +1,134 @@
+// Daily Hishab — Settings: profile & PIN, Google sync, plan, users & staff, currencies, backups, import from v3.
+import { S, get, list, local, snapshot, isSnapshot, restore, flush, wipe } from './store.js';
+import * as A from './actions.js';
+import * as Acc from './account.js';
+import * as sync from './sync.js';
+import * as ads from './ads.js';
+import { pages, acts, inputs, h, sheet, ask, form, toast, render, kv, menu, $ } from './ui.js';
+import { currencies, typeLabel, isLive } from './ledger.js';
+import { readXlsx, convertV3 } from './importer.js';
+import { num, today, niceDate, parseAmount, byDateDesc } from './util.js';
+import { nm } from './pages.js';
+
+const CFG = () => globalThis.DH_CONFIG || {};
+const card = (title, body) => '<div class="card"><h3><span>' + title + '</span></h3>' + body + '</div>';
+const ago = t => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : niceDate(new Date(t).toISOString().slice(0, 10)); };
+export const syncText = () => ({ off: 'On this device only', signin: 'Sign in needed', idle: 'Saved to Google Drive', syncing: 'Syncing…', offline: 'Offline — saved on this device', error: 'Sync problem', revoked: 'Access removed' }[sync.state.status] || '');
+
+pages.settings = { title: 'Settings', render() {
+  const u = Acc.me() || {}, a = sync.account(), admin = A.isAdmin(), owner = Acc.isOwnerDevice(), pl = Acc.plan(), conf = sync.configured();
+  let x = card('You', '<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px"><div class="av">' + h((u.name || '?').charAt(0).toUpperCase()) + '</div><div><b>' + h(u.name || '') + '</b><div class="sm mut">' + h(u.role === 'Admin' ? (u.owner ? 'Owner · Admin' : 'Admin') : 'Staff · Accountant') + (a ? ' · ' + h(a.email) : '') + '</div></div></div><div class="bar" style="margin:0"><button class="btn" data-a="setName">Change name</button><button class="btn" data-a="setPin">Change PIN</button><button class="btn" data-a="lockNow">Lock now</button></div>');
+  x += card('Google Drive sync', !conf ? '<div class="note">Google sign-in is not set up in this copy of the app yet (config.js). The book is kept <b>on this device only</b> — download a backup file regularly.</div>'
+    : !a ? '<p class="sm mut" style="margin-bottom:10px">Connect a Google account to keep a copy of the book in your own Google Drive and use it on your other devices.</p><button class="btn p" data-a="gSignIn">Continue with Google</button>'
+    : kv('Google account', h(a.email)) + kv('Status', h(syncText()) + (sync.state.error ? '<div class="sm neg">' + h(sync.state.error) + '</div>' : '')) + kv('Last synced', ago(local('lastSync'))) + (local('unsynced') ? kv('Waiting to upload', 'yes') : '') +
+      '<div class="bar" style="margin:10px 0 0"><button class="btn p" data-a="syncNow">Sync now</button>' + (sync.state.status === 'signin' ? '<button class="btn" data-a="gSignIn">Sign in again</button>' : '') + '</div>');
+  if (conf) x += card('Plan', '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><b>' + (pl === 'pro' ? '⭐ Pro — no ads' : 'Free — with ads') + '</b><div class="sm mut">' + (!owner ? 'Staff follow the owner\'s plan.' : pl === 'pro' ? 'License Key active for ' + h(a ? a.email : '') : 'Upgrade to remove the ads and open every page.') + '</div></div>' +
+    (owner && pl !== 'pro' ? '<button class="btn p" data-a="upgrade">Upgrade to Pro</button>' : '') + '</div>' + (owner && pl !== 'pro' && CFG().UPGRADE_HELP ? '<div class="hint">' + h(CFG().UPGRADE_HELP) + '</div>' : ''));
+  if (admin) {
+    const users = list('usr').sort((p, q) => (q.owner || 0) - (p.owner || 0) || p.name.localeCompare(q.name));
+    x += card('Users &amp; staff', '<div class="rows">' + users.map(p => '<div class="row"><div class="av" style="background:' + (p.st === 'Active' ? 'var(--pr)' : 'var(--t3)') + '">' + h(p.name.charAt(0).toUpperCase()) + '</div><div class="m"><div class="t">' + h(p.name) + (p.owner ? ' <span class="tag g">Owner</span>' : '') + (p.st !== 'Active' ? ' <span class="tag rd">Removed</span>' : !p.pin ? ' <span class="tag o">has not joined yet</span>' : '') + '</div><div class="d">' + h(p.role + (p.email ? ' · ' + p.email : '')) + '</div></div>' +
+      (p.owner ? '' : '<button class="btn s" data-a="userMenu" data-id="' + h(p.id) + '">Manage</button>') + '</div>').join('') + '</div><div class="bar" style="margin:10px 0 0"><button class="btn" data-a="addUser">+ Add staff</button></div><div class="hint">Admin: 5-digit PIN, can edit, reverse and manage. Accountant: 6-digit PIN, can add entries.</div>');
+    x += card('Currencies', '<div class="hint" style="margin:0 0 8px">The standard rate is used for net worth, as the default in forms, and for foreign income that is still in a wallet.</div>' + currencies(S.B).map(c => '<div class="row"><div class="m"><div class="t">' + h(c.symbol + ' ' + c.code) + '</div><div class="d">' + h(c.name) + '</div></div><span class="sm mut">1 ' + h(c.code) + ' = ৳</span><input class="in" style="width:92px" inputmode="decimal" value="' + h(c.rate) + '" data-c="curRate" data-code="' + h(c.code) + '"><button class="btn s d" data-a="curDel" data-code="' + h(c.code) + '">✕</button></div>').join('') + '<div class="bar" style="margin:10px 0 0"><button class="btn" data-a="curAdd">+ Add currency</button></div>');
+  }
+  if (owner && admin) x += card('Backup Center', '<div class="menu">' + (conf && a ? '<button class="btn" data-a="bkNow">☁️ Back up to Google Drive now</button><button class="btn" data-a="bkList">🗂 Backups in Google Drive — restore</button>' : '') + '<button class="btn" data-a="bkFile">⬇️ Download a backup file</button><button class="btn" data-a="bkRestoreFile">⬆️ Restore from a backup file</button><button class="btn" data-a="csv">📄 Export entries for Excel (CSV)</button></div>' +
+    (conf && a ? '<div class="hint">A backup is also made automatically every day (30 kept) and every month (12 kept) in the folder “Daily Hishab Backups” in your Drive.</div>' : '')) +
+    card('Move from the old Daily Hishab (v3)', '<p class="sm mut" style="margin-bottom:10px">Bring your accounts, entries, people, shopping list and EMI plans from the old Google Sheet book.</p><button class="btn" data-a="importV3">Import an old book…</button>');
+  x += card('App', '<div class="menu">' + (globalThis.dhInstall ? '<button class="btn" data-a="install">📲 Install the app on this device</button>' : '') + '<a class="btn" href="' + h(CFG().PRIVACY_URL || 'privacy.html') + '" target="_blank" rel="noopener">Privacy Policy</a><a class="btn" href="about.html" target="_blank" rel="noopener">About Daily Hishab</a></div><div class="hint">Version ' + h(CFG().VERSION || '1.0') + '</div>');
+  return x + '<div class="menu" style="margin-bottom:20px">' + (conf && a ? '<button class="btn d" data-a="logout">Logout</button>' : '<button class="btn d" data-a="erase">Erase the book from this device</button>') + '</div>';
+} };
+
+// ---- profile
+acts.setName = () => { const u = Acc.me(); form({ title: 'Your name', values: { name: u.name }, focus: 'name', fields: [{ k: 'name', label: 'Name', req: true }], onSubmit: (v, F) => { const r = A.saveUser(Object.assign({}, u, { name: v.name })); if (r.error) return r.error; Acc.startSession(r.user); F.close(); toast('Saved ✓'); } }); };
+acts.setPin = () => { const u = Acc.me(), n = Acc.pinLen(u.role);
+  form({ title: 'Change PIN', values: { old: '', p1: '', p2: '' }, focus: 'old', fields: [{ k: 'old', label: 'Current PIN', type: 'password', mode: 'numeric', max: 6, req: true }, { k: 'p1', label: 'New PIN (' + n + ' digits)', type: 'password', mode: 'numeric', max: n, req: true }, { k: 'p2', label: 'New PIN again', type: 'password', mode: 'numeric', max: n, req: true }],
+    onSubmit: async (v, F) => { if ((await Acc.hashPin(v.old, u.pin.s)).h !== u.pin.h) return 'The current PIN is not right'; const e = Acc.pinFormatError(u.role, v.p1); if (e) return e; if (v.p1 !== v.p2) return 'The two new PINs are different';
+      const r = A.saveUser(Object.assign({}, u, { pin: await Acc.hashPin(v.p1) })); if (r.error) return r.error; Acc.startSession(r.user); F.close(); toast('PIN changed ✓'); } }); };
+acts.lockNow = () => { Acc.endSession(); ads.resetSession(); globalThis.dhRoute(); };
+
+// ---- Google
+acts.gSignIn = () => sync.signIn().catch(e => toast(e.message, true));
+acts.syncNow = async () => { toast('Syncing…'); const r = await sync.syncNow(); toast(r.error ? r.error : r.offline ? 'You are offline — saved on this device' : 'Up to date ✓', !!r.error); render(); };
+export function keyForm(done) {
+  form({ title: 'Upgrade to Pro', submit: 'Activate', values: { key: '' }, focus: 'key',
+    fields: [{ k: 'info', type: 'html', html: () => '<div class="note i">Pro removes all ads and opens every page, for you and your staff. Same book, same data.' + (CFG().UPGRADE_HELP ? '<br><b>' + h(CFG().UPGRADE_HELP) + '</b>' : '') + '</div>' }, { k: 'key', label: 'License Key', req: true, ph: 'DH-XXXX-XXXX-XXXX-XXXX' }],
+    onSubmit: async (v, F) => { let r; try { r = await Acc.activate(v.key); } catch (e) { return e.message; } if (r.error) return r.error; F.close(); toast(r.note || 'Pro is active — thank you ✓'); ads.zone('settings'); render(); if (done) done(); } });
+}
+acts.upgrade = () => { if (!sync.account()) { toast('Sign in with Google first', true); return; } keyForm(); };
+
+// ---- users & staff
+acts.addUser = () => ads.gate('staff', () => { const g = sync.configured() && !!sync.account();
+  form({ title: 'Add staff', submit: g ? 'Add & invite' : 'Add', values: { name: '', role: 'Accountant', email: '', pin: '' }, focus: 'name',
+    fields: [{ k: 'name', label: 'Name', req: true }, { k: 'role', label: 'Role', type: 'seg', opts: [['Accountant', 'Accountant (adds entries)'], ['Admin', 'Admin (full access)']] },
+      { k: 'email', label: 'Their Google account (Gmail address)', mode: 'email', show: () => g, req: true, hint: () => 'They sign in with this account on their own phone and choose their own PIN.' },
+      { k: 'pin', label: v => 'PIN for this user (' + Acc.pinLen(v.role) + ' digits)', type: 'password', mode: 'numeric', max: 6, show: () => !g, req: true }],
+    onSubmit: async (v, F) => { const rec = { name: v.name, role: v.role, email: g ? v.email : '' };
+      if (g) { if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email.trim())) return 'Enter a valid email address'; } else { const e = Acc.pinFormatError(v.role, v.pin); if (e) return e; rec.pin = await Acc.hashPin(v.pin); }
+      const r = A.saveUser(rec); if (r.error) return r.error; F.close();
+      if (g) { try { await sync.syncNow(); const s = await sync.shareWith(v.email.trim()); A.saveUser(Object.assign({}, r.user, { perm: s.permId })); inviteSheet(r.user, s.link); } catch (e) { toast('Added, but sharing failed: ' + e.message, true); } } else toast('User added ✓'); } }); });
+function inviteSheet(u, link) { sheet('Invite ' + u.name, '<div class="note g">The book is now shared with <b>' + h(u.email) + '</b>.</div><p style="margin-bottom:10px">Send them this link. They open it on their phone, sign in with that Google account, and choose their PIN.</p><textarea class="in" readonly rows="3" id="invLink">' + h(link) + '</textarea><div class="bar" style="margin-top:10px"><button class="btn p" data-a="copyLink">Copy link</button>' + (navigator.share ? '<button class="btn" data-a="shareLink">Share…</button>' : '') + '</div>'); }
+acts.copyLink = async () => { const t = $('#invLink').value; try { await navigator.clipboard.writeText(t); toast('Link copied ✓'); } catch (e) { $('#invLink').select(); toast('Select and copy the link'); } };
+acts.shareLink = () => navigator.share({ title: 'Daily Hishab', text: 'Open our Daily Hishab book:', url: $('#invLink').value }).catch(() => {});
+acts.userMenu = el => { const u = get('usr', el.dataset.id); if (!u) return; const g = sync.configured() && !!sync.account(), items = [];
+  if (g && u.st === 'Active') items.push(['🔗 Show the invite link', () => inviteSheet(u, sync.joinLink())]);
+  if (u.st === 'Active') items.push(['🔑 Reset their PIN', async () => { if (g) { if (await ask(u.name + ' will choose a new PIN the next time they open the app.', 'Reset PIN')) { A.saveUser(Object.assign({}, u, { pin: null })); toast('PIN reset ✓'); } } else form({ title: 'New PIN for ' + u.name, values: { pin: '' }, fields: [{ k: 'pin', label: 'New PIN (' + Acc.pinLen(u.role) + ' digits)', type: 'password', mode: 'numeric', max: 6, req: true }], onSubmit: async (v, F) => { const e = Acc.pinFormatError(u.role, v.pin); if (e) return e; A.saveUser(Object.assign({}, u, { pin: await Acc.hashPin(v.pin) })); F.close(); toast('PIN changed ✓'); } }); }]);
+  items.push([u.role === 'Admin' ? 'Make Accountant' : 'Make Admin', () => { A.saveUser(Object.assign({}, u, { role: u.role === 'Admin' ? 'Accountant' : 'Admin', pin: null })); toast('Role changed — they choose a new PIN'); }]);
+  items.push(u.st === 'Active' ? ['🚫 Remove access', async () => { if (!(await ask('Remove ' + u.name + '?\nThey can no longer open this book.', 'Remove', true))) return; A.saveUser(Object.assign({}, u, { st: 'Inactive' })); if (u.perm) sync.unshare(u.perm).catch(e => toast('Removed here, but Drive sharing could not be removed: ' + e.message, true)); toast('Access removed'); }]
+    : ['Give access back', async () => { const r = A.saveUser(Object.assign({}, u, { st: 'Active' })); if (g && u.email) { try { const s = await sync.shareWith(u.email); A.saveUser(Object.assign({}, r.user, { perm: s.permId })); } catch (e) { toast(e.message, true); } } toast('Access given back'); }]);
+  menu(u.name, items); };
+
+// ---- currencies
+inputs.curRate = el => { const c = currencies(S.B).map(x => (x.code === el.dataset.code ? Object.assign({}, x, { rate: parseAmount(el.value) }) : x)), r = A.saveCurrencies(c); toast(r.error || 'Rate saved ✓', !!r.error); if (r.error) render(); };
+acts.curDel = async el => { if (!(await ask('Remove ' + el.dataset.code + '?', 'Remove', true))) return; const r = A.saveCurrencies(currencies(S.B).filter(x => x.code !== el.dataset.code)); toast(r.error || 'Removed', !!r.error); };
+acts.curAdd = () => ads.gate('currency', () => form({ title: 'Add currency', values: { code: '', symbol: '', name: '', rate: '' }, focus: 'code', fields: [{ k: 'code', label: 'Code (3 letters)', half: true, req: true, ph: 'EUR', max: 3 }, { k: 'symbol', label: 'Symbol', half: true, ph: '€' }, { k: 'name', label: 'Name', ph: 'Euro' }, { k: 'rate', label: '1 unit = ৳', type: 'num', req: true }],
+  onSubmit: (v, F) => { const r = A.saveCurrencies(currencies(S.B).concat([v])); if (r.error) return r.error; F.close(); toast('Currency added ✓'); } }));
+
+// ---- backups
+const saveFile = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); };
+const pickFile = accept => new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => res(i.files[0] || null); i.click(); });
+const typed = (title, msg, word, go) => form({ title, submit: word, values: { w: '' }, fields: [{ k: 'i', type: 'html', html: () => '<div class="note r">' + msg + '</div>' }, { k: 'w', label: 'Type ' + word + ' to confirm', req: true }], onSubmit: async (v, F) => { if (v.w.trim().toUpperCase() !== word) return 'Type ' + word + ' exactly'; const e = await go(); if (e) return e; F.close(); } });
+acts.bkNow = () => ads.gate('backup', async () => { toast('Backing up…'); try { const r = await sync.backupNow('manual'); toast('Backup saved and verified ✓'); return r; } catch (e) { toast(e.message, true); } });
+acts.bkFile = () => saveFile('Daily Hishab backup ' + today() + '.json', JSON.stringify(snapshot()), 'application/json');
+acts.bkList = () => ads.gate('backup', async () => { const L = sheet('Backups in Google Drive', '<div class="empty">Loading…</div>');
+  try { const files = await sync.listBackups(); L.set(files.map(f => '<div class="row"><div class="m"><div class="t">' + h((f.appProperties && { daily: 'Daily', monthly: 'Monthly', manual: 'Manual', auto: 'Before a change' }[f.appProperties.kind]) || 'Backup') + ' · ' + niceDate(f.createdTime.slice(0, 10)) + '</div><div class="d">' + h(f.name) + ' · ' + Math.round(num(f.size) / 1024) + ' KB</div></div><button class="btn s" data-a="bkRestore" data-id="' + h(f.id) + '">Restore</button></div>').join('') || '<div class="empty">No backups yet</div>'); }
+  catch (e) { L.set('<div class="note r">' + h(e.message) + '</div>'); } });
+acts.bkRestore = el => typed('Restore this backup', 'Everything in the book is replaced by this backup, on all your devices. A safety backup of today\'s data is made first. Users and PINs are not changed.', 'RESTORE', async () => { try { await sync.restoreBackup(el.dataset.id); toast('Restored ✓'); A.emiSync(); } catch (e) { return e.message; } });
+acts.bkRestoreFile = async () => { const f = await pickFile('.json,application/json'); if (!f) return; let snap; try { snap = JSON.parse(await f.text()); } catch (e) { snap = null; }
+  if (!isSnapshot(snap)) { toast('This is not a Daily Hishab backup file', true); return; }
+  typed('Restore from ' + f.name, 'Everything in the book is replaced by this file (' + Object.keys(snap.data.tx || {}).length + ' entries, saved ' + niceDate(String(snap.exported).slice(0, 10)) + '). Users and PINs are not changed.', 'RESTORE', async () => { if (sync.configured() && sync.account()) { try { await sync.backupNow('auto', 'Before restore'); } catch (e) { /* offline: the file restore still goes ahead */ } } restore(snap); await flush(); toast('Restored ✓'); A.emiSync(); }); };
+acts.csv = () => { const q = s => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
+  const rows = [['Date', 'Type', 'Description', 'Category', 'Sub-Category', 'Account', 'To account', 'Person', 'Project', 'Amount (BDT)', 'Foreign', 'Rate', 'Paid now', 'Reference', 'Notes', 'Status', 'By', 'ID']].concat(list('tx').filter(t => t.st !== 'X').sort(byDateDesc).map(t => [t.date, typeLabel(t.type), t.desc, nm('cat', t.cat), nm('cat', t.sub), nm('acc', t.acc), nm('acc', t.to), nm('ppl', t.person), nm('prj', t.prj), t.amt, t.fx ? t.fx.c + ' ' + t.fx.a : '', t.fx ? t.fx.r : '', t.paid == null ? '' : t.paid, t.ref, t.note, t.st === 'R' ? 'Reversed' : isLive(t) ? 'OK' : '', t.by, t.id]));
+  saveFile('Daily Hishab entries ' + today() + '.csv', '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv'); };
+
+// ---- import from v3
+acts.importV3 = () => openImport();
+export function openImport() {
+  const g = sync.configured() && !!sync.account();
+  const L = sheet('Import an old book', '<p style="margin-bottom:12px">Two ways to bring the old book:</p><div class="menu">' + (g ? '<button class="btn" data-a="impDrive">🔎 Find my old book in Google Drive</button>' : '') + '<button class="btn" data-a="impFile">📂 Choose the Excel file (.xlsx)</button></div><div class="note i" style="margin-top:12px">To get the Excel file: open the old Daily Hishab spreadsheet in Google Sheets → <b>File → Download → Microsoft Excel (.xlsx)</b>. Or in the old app: Settings → Backup Center → Export.</div><div id="impOut"></div>');
+  return L;
+}
+acts.impFile = async () => { const f = await pickFile('.xlsx'); if (f) runImport(await f.arrayBuffer(), f.name); };
+acts.impDrive = async () => { const out = $('#impOut'); out.innerHTML = '<div class="empty">Looking in your Drive…</div>';
+  try { const files = await sync.findOldBooks(); out.innerHTML = files.length ? '<div class="sec">Found</div>' + files.map(f => '<button class="row" data-a="impPick" data-id="' + h(f.id) + '" data-name="' + h(f.name) + '"><div class="m"><div class="t">' + h(f.name) + '</div><div class="d">changed ' + niceDate(f.modifiedTime.slice(0, 10)) + '</div></div><span class="btn s">Import</span></button>').join('')
+    : '<div class="note">No old book was found that this app is allowed to see. Google only shows the app files created by the same app project — use “Choose the Excel file” instead.</div>'; } catch (e) { out.innerHTML = '<div class="note r">' + h(e.message) + '</div>'; } };
+acts.impPick = async el => { toast('Downloading…'); try { runImport(await sync.exportOldBook(el.dataset.id), el.dataset.name); } catch (e) { toast(e.message, true); } };
+async function runImport(buf, name) {
+  let sheets, conv; try { sheets = await readXlsx(buf); conv = convertV3(sheets); } catch (e) { toast(e.message || 'This file could not be read', true); return; }
+  const r = conv.report, accDiffs = r.diffs.filter(d => d.kind === 'acc'), pplDiffs = r.diffs.filter(d => d.kind !== 'acc'), mine = Object.keys(S.B.tx).filter(k => !S.B.tx[k].d).length;
+  form({ title: 'Import “' + name + '”', submit: 'Import ' + r.entries + ' entries', values: { match: true },
+    fields: [{ k: 'sum', type: 'html', html: () => '<div class="card" style="background:var(--sa);box-shadow:none">' + kv('Entries', r.entries + ' (' + r.live + ' live)') + kv('Accounts', r.accounts) + kv('People', r.people) + kv('Categories', r.categories) + kv('Projects', r.projects) + kv('Shopping items', r.shopping) + kv('EMI plans', r.emi) + '</div>' +
+        (accDiffs.length ? '<div class="note"><b>' + accDiffs.length + ' account balance' + (accDiffs.length > 1 ? 's' : '') + ' in the old sheet did not match its own entries:</b>' + accDiffs.map(d => '<br>' + h(d.name) + ': old sheet ' + d.was + ', entries add up to ' + d.is).join('') + '</div>' : '<div class="note g">✓ Every account balance matches the old book exactly.</div>') +
+        (pplDiffs.length ? '<div class="note">' + pplDiffs.length + ' due figure(s) differ from the old sheet; the new app shows what the entries add up to.</div>' : '') + (r.warnings.length ? '<div class="note">' + r.warnings.slice(0, 8).map(h).join('<br>') + '</div>' : '') +
+        (mine ? '<div class="note r"><b>This replaces the ' + mine + ' entries now in this book.</b> ' + (sync.account() ? 'A safety backup is made first.' : 'Download a backup file first if you need them.') + '</div>' : '') },
+      { k: 'match', type: 'check', text: 'Add an adjustment so each balance equals the old sheet', show: () => accDiffs.length > 0 }],
+    onSubmit: async (v, F) => { const final = v.match && accDiffs.length ? convertV3(sheets, { matchBalances: true }) : conv;
+      if (mine && sync.configured() && sync.account()) { try { await sync.backupNow('auto', 'Before import'); } catch (e) { /* offline */ } }
+      restore({ data: final.data }); await flush(); A.emiSync(); F.close(); document.querySelectorAll('#layers .layer [data-a="close"]').forEach(b => b.click()); toast('Imported ' + final.report.entries + ' entries ✓'); } });
+}
+
+// ---- app
+acts.install = async () => { const p = globalThis.dhInstall; if (!p) return; p.prompt(); await p.userChoice; globalThis.dhInstall = null; render(); };
+acts.logout = async () => { const pending = local('unsynced');
+  if (!(await ask('Logout?\nThe book is removed from this device. It stays in ' + (Acc.isOwnerDevice() ? 'your' : 'the owner\'s') + ' Google Drive and opens again when you sign in.', 'Logout', true))) return;
+  if (pending) { toast('Saving to Google Drive first…'); const r = await sync.syncNow(); if ((r.error || r.offline) && !(await ask('The last changes could NOT be saved to Google Drive (' + (r.error || 'offline') + ').\nLogout anyway and lose them?', 'Logout and lose them', true))) return; }
+  await wipe(); try { localStorage.removeItem('dh_join'); } catch (e) { /* ignore */ } location.reload(); };
+acts.erase = () => typed('Erase this device', 'The whole book is deleted from this device and cannot be brought back unless you have a backup file. Download a backup first.', 'ERASE', async () => { await wipe(); location.reload(); });

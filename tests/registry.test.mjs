@@ -1,0 +1,93 @@
+// The Registry (registry/Registry.gs) run inside a small imitation of Apps Script: sign-in helper, License Keys,
+// the Pro stamp for staff — and that a Licenses sheet written by the OLD (v3) registry keeps working.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import crypto from 'node:crypto';
+
+const sheets = {}, props = {}, cache = {}, fetched = [];
+function Sheet(name) { this.name = name; this.d = []; }
+Sheet.prototype = { getDataRange() { return range(this, 1, 1, Math.max(1, this.d.length), Math.max(1, ...this.d.map(r => r.length), 1)); }, getRange(r, c, nr, nc) { return range(this, r, c, nr || 1, nc || 1); }, getLastRow() { return this.d.length; }, setFrozenRows() {} };
+const range = (sh, r, c, nr, nc) => ({ getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => (sh.d[r - 1 + i] && sh.d[r - 1 + i][c - 1 + j] !== undefined ? sh.d[r - 1 + i][c - 1 + j] : ''))),
+  setValues(v) { v.forEach((row, i) => { sh.d[r - 1 + i] = sh.d[r - 1 + i] || []; row.forEach((x, j) => { sh.d[r - 1 + i][c - 1 + j] = x; }); }); return this; }, setFontWeight() { return this; } });
+const ss = { getId: () => 'MASTER', getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet(n)) };
+const b64 = s => Buffer.from(s).toString('base64url');
+const jwt = p => b64('{"alg":"RS256"}') + '.' + b64(JSON.stringify(p)) + '.sig';
+const people = { 'CODE-A': { sub: '111', email: 'a@gmail.com', name: 'A' }, 'CODE-B': { sub: '222', email: 'b@gmail.com', name: 'B' } };
+const ctx = {
+  SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; } }) },
+  CacheService: { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, v) => { cache[k] = v; } }) },
+  LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+  ContentService: { createTextOutput: t => ({ setMimeType() { return this; }, text: t }), MimeType: { JSON: 'json' } },
+  Logger: { log() {} },
+  Utilities: { DigestAlgorithm: { SHA_256: 1 }, Charset: { UTF_8: 1 }, getUuid: () => crypto.randomUUID(), formatDate: () => '261207',
+    computeDigest: (a, s) => [...crypto.createHash('sha256').update(String(s), 'utf8').digest()].map(x => (x > 127 ? x - 256 : x)),
+    base64Encode: b => Buffer.from(b.map(x => (x < 0 ? x + 256 : x))).toString('base64'), base64EncodeWebSafe: b => Buffer.from(b.map(x => (x < 0 ? x + 256 : x))).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
+    base64DecodeWebSafe: s => [...Buffer.from(s.replace(/=+$/, ''), 'base64url')], newBlob: bytes => ({ getDataAsString: () => Buffer.from(bytes).toString('utf8') }),
+    computeHmacSha256Signature: (v, k) => [...crypto.createHmac('sha256', k).update(v).digest()].map(x => (x > 127 ? x - 256 : x)) },
+  UrlFetchApp: { fetch(url, opt) {
+    fetched.push(url); const res = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
+    if (url.indexOf('tokeninfo') > 0) { const p = JSON.parse(Buffer.from(decodeURIComponent(url.split('id_token=')[1]).split('.')[1], 'base64url').toString()); return p.forged ? res(400, {}) : res(200, Object.assign({ iss: 'https://accounts.google.com', exp: String(Math.floor(Date.now() / 1000) + 3000), email_verified: 'true' }, p)); }
+    const pl = opt.payload; if (pl.client_secret !== 'SECRET') return res(401, { error: 'invalid_client' });
+    if (pl.grant_type === 'authorization_code') { const u = people[pl.code]; if (!u || !pl.code_verifier || !pl.redirect_uri) return res(400, { error: 'invalid_grant', error_description: 'Bad code' });
+      return res(200, { access_token: 'AT-' + u.sub, expires_in: 3599, refresh_token: 'RT-' + u.sub, scope: 'openid email drive.file', id_token: jwt({ sub: u.sub, email: u.email, name: u.name, aud: 'CLIENT', email_verified: true }) }); }
+    if (pl.refresh_token === 'RT-revoked') return res(400, { error: 'invalid_grant' });
+    const sub = pl.refresh_token.slice(3), u = Object.values(people).find(x => x.sub === sub); return res(200, { access_token: 'AT2-' + sub, expires_in: 3599, id_token: jwt({ sub, email: u.email, aud: 'CLIENT', email_verified: true }) });
+  } }
+};
+vm.createContext(ctx); vm.runInContext(fs.readFileSync(new URL('../registry/Registry.gs', import.meta.url), 'utf8'), ctx);
+const post = body => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text);
+const idA = jwt({ sub: '111', email: 'a@gmail.com', aud: 'CLIENT' }), idB = jwt({ sub: '222', email: 'b@gmail.com', aud: 'CLIENT' });
+
+ctx.REG_setup(); props.GOOGLE_CLIENT_ID = 'CLIENT'; props.GOOGLE_CLIENT_SECRET = 'SECRET';
+ctx.REG_generateLicenses(3);
+const keys = sheets.IssuedKeys.d.slice(1).map(r => r[1]);
+
+test('sign-in: the code from Google becomes tokens and an identity; a free account is not Pro', () => {
+  const r = post({ action: 'token', code: 'CODE-A', verifier: 'v', redirect: 'https://x.github.io/app/' });
+  assert.equal(r.ok, true); assert.equal(r.user.sub, '111'); assert.equal(r.user.email, 'a@gmail.com'); assert.equal(r.refresh_token, 'RT-111'); assert.deepEqual(r.license, { pro: false });
+  assert.equal(post({ action: 'token', code: 'WRONG', verifier: 'v', redirect: 'x' }).ok, false);
+  assert.ok(!JSON.stringify(r).includes('SECRET'), 'the client secret never leaves the server');
+});
+test('License Keys: stored only as fingerprints; valid key activates; wrong key and second account are refused', () => {
+  assert.match(keys[0], /^DH-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  assert.ok(!JSON.stringify(sheets.Licenses.d).includes(keys[0].replace(/-/g, '').slice(2)), 'the key itself is not in the Licenses sheet');
+  assert.equal(post({ action: 'activate', idToken: idA, licenseKey: 'DH-AAAA-AAAA-AAAA-AAAA' }).code, 'INVALID_KEY');
+  const r = post({ action: 'activate', idToken: idA, licenseKey: keys[0].toLowerCase().replace(/-/g, ' ') }); assert.equal(r.ok, true); assert.equal(r.pro, true);
+  assert.equal(post({ action: 'activate', idToken: idB, licenseKey: keys[0] }).code, 'ALREADY_ACTIVATED');
+  assert.equal(post({ action: 'activate', idToken: idA, licenseKey: keys[0] }).ok, true, 'the same account may enter its key again');
+  const second = post({ action: 'activate', idToken: idA, licenseKey: keys[1] }); assert.match(second.note, /already has a license/);
+  assert.equal(sheets.Licenses.d.filter(r => r[6] === 'Active').length, 1, 'the second key was not used up');
+  assert.equal(post({ action: 'activate', idToken: jwt({ sub: '111', aud: 'OTHER-APP' }), licenseKey: keys[1] }).code, 'IDENTITY', 'a token issued for another app is refused');
+  assert.equal(post({ action: 'activate', idToken: jwt({ sub: '111', aud: 'CLIENT', forged: 1 }), licenseKey: keys[1] }).code, 'IDENTITY');
+});
+test('Pro travels with the Google account: sign-in and the hourly refresh both report it', () => {
+  assert.equal(post({ action: 'token', code: 'CODE-A', verifier: 'v', redirect: 'r' }).license.pro, true);
+  const r = post({ action: 'refresh', refresh_token: 'RT-111' }); assert.equal(r.access_token, 'AT2-111'); assert.equal(r.license.pro, true);
+  assert.equal(post({ action: 'refresh', refresh_token: 'RT-222' }).license.pro, false);
+  assert.equal(post({ action: 'refresh', refresh_token: 'RT-revoked' }).code, 'INVALID_GRANT');
+  assert.equal(post({ action: 'lookup', idToken: idA }).pro, true);
+});
+test('the Pro stamp for staff: only the owner gets one; it cannot be typed, copied to another book, or outlive the licence', () => {
+  const s = post({ action: 'stamp', idToken: idA, bookId: 'BKABC123' }); assert.equal(s.ok, true);
+  assert.equal(post({ action: 'stamp', idToken: idB, bookId: 'BKOTHER1' }).code, 'NOT_ACTIVATED');
+  assert.equal(post({ action: 'check', bookId: 'BKABC123', stamp: s.stamp }).pro, true);
+  assert.equal(post({ action: 'check', bookId: 'BKOTHER1', stamp: s.stamp }).pro, false, 'a stamp copied into another book');
+  assert.equal(post({ action: 'check', bookId: 'BKABC123', stamp: s.stamp.split('.')[0] + '.forged' }).pro, false);
+  ctx.REG_revoke(s.stamp.split('.')[0]);
+  assert.equal(post({ action: 'check', bookId: 'BKABC123', stamp: s.stamp }).pro, false); assert.equal(post({ action: 'lookup', idToken: idA }).pro, false);
+});
+test('a key activated in the OLD app (v3 registry sheet) is Pro in the new app with no action by the customer', () => {
+  // exactly what the v3 RegistryServer.gs wrote: sha256('dh-license|' + KEY) in base64, the Google account id in "Sub"
+  const oldKey = 'DHOLDKEY12345678XY', hash = crypto.createHash('sha256').update('dh-license|' + oldKey, 'utf8').digest('base64');
+  sheets.Licenses.d.push(['L250101-OLD00001', hash, '222', 'b@gmail.com', new Date('2026-01-01'), 'old-spreadsheet-id-0000000000', 'Active', new Date('2026-01-01')]);
+  assert.equal(post({ action: 'token', code: 'CODE-B', verifier: 'v', redirect: 'r' }).license.pro, true);
+  assert.equal(post({ action: 'activate', idToken: idB, licenseKey: 'DH-OLDK-EY12-3456-78XY' }).ok, true, 'and the old key is still recognised');
+});
+test('bad requests get a plain answer, never a crash', () => {
+  assert.equal(JSON.parse(ctx.doPost({ postData: { contents: 'not json' } }).text).code, 'BAD_REQUEST');
+  assert.equal(post({ action: 'nonsense', idToken: idA }).code, 'BAD_ACTION'); assert.equal(post({ action: 'activate' }).code, 'IDENTITY');
+  assert.equal(JSON.parse(ctx.doGet().text).ok, true);
+});
