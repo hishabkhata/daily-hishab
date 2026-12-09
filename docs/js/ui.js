@@ -277,6 +277,7 @@ export function breakdown(title, map, total, cls) {
 // period filter: one row of chips per page, remembered on the device
 const PERIODS = [['today', 'Today'], ['7d', '7 days'], ['month', 'This month'], ['last_month', 'Last month'], ['3m', '3 months'], ['year', 'This year'], ['last_year', 'Last year'], ['all', 'All'], ['custom', 'Custom']];
 const per = JSON.parse(localStorage.getItem('dh_periods') || '{}');
+if (!per.prj) per.prj = { p: 'all' };            // Projects start on the whole life of the projects; the others on this month
 export function range(key) { const p = per[key] || { p: 'month' }; if (p.p === 'custom') return { from: p.f || '0000-01-01', to: p.t || '9999-12-31' }; return dateRange(p.p); }
 export function periodBar(key) {
   const p = per[key] || { p: 'month' };

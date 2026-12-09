@@ -1,13 +1,12 @@
 /* Daily Hishab — one stylesheet. Phone first; a sidebar appears from 1024px.
-   Colours come from the variables below; html[data-theme] swaps the brand colours (Settings → Appearance). */
+   Colours come from the variables below. js/theme.js changes the brand ones (--pr … --fab) for the theme chosen in
+   Settings → Appearance: --gh is the coloured top (two or three colours, left to right), --fab the round + button. */
 :root{--bg:#F3F5F8;--sf:#fff;--sa:#F7F9FB;--bd:#E3E7EC;--bl:#EDF0F4;--tx:#0F1B2D;--t2:#5B6676;--t3:#9AA4B2;
   --pr:#059669;--ph:#047857;--pl:#ECFDF5;--gb:#D1FAE5;--brand:#01452E;--brand2:#0B7A55;--prgb:5,150,105;--gold:#F5B82E;
+  --gh:linear-gradient(90deg,var(--brand),var(--brand2));--fab:linear-gradient(140deg,var(--pr),var(--brand));--fabx:#fff;--fabrgb:var(--prgb);
   --ok:#059669;--okd:#047857;--okl:#ECFDF5;--okb:#D1FAE5;--rd:#DC2626;--rl:#FEF2F2;--rb:#FEE2E2;--og:#B45309;--ol:#FFFBEB;--b2:#2563EB;--b2l:#EFF6FF;
   --r:16px;--rs:10px;--sh:0 1px 2px rgba(15,27,45,.05),0 2px 8px rgba(15,27,45,.06);--sh2:0 6px 22px rgba(15,27,45,.12);--side:236px;--top:58px;--tabs:64px;--ad:0px;
   --f:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Bengali","Hind Siliguri",sans-serif}
-html[data-theme=blue]{--pr:#1D5FD1;--ph:#174EA6;--pl:#EEF4FF;--gb:#D6E4FF;--brand:#0B2A5B;--brand2:#1B56B8;--prgb:29,95,209}
-html[data-theme=purple]{--pr:#6D3FD1;--ph:#5930B0;--pl:#F3EEFF;--gb:#E2D6FF;--brand:#2A1A5E;--brand2:#5B37B5;--prgb:109,63,209}
-html[data-theme=teal]{--pr:#0E7C8C;--ph:#0B6371;--pl:#ECFBFD;--gb:#CDEFF4;--brand:#0C2F3A;--brand2:#127487;--prgb:14,124,140}
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;color-scheme:light}
 body{margin:0;font:14px/1.45 var(--f);background:var(--bg);color:var(--tx);-webkit-font-smoothing:antialiased;overflow-x:clip;-webkit-tap-highlight-color:transparent}
@@ -19,11 +18,11 @@ svg.ic{display:block;flex:none}
 .k .v,.row .a,.kv span:last-child,.hero .v,.hero .v2,td{font-variant-numeric:tabular-nums}
 
 /* splash + gate (welcome, PIN, setup) */
-#splash,.gate{position:fixed;inset:0;z-index:900;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:linear-gradient(160deg,var(--brand2),var(--brand));color:#fff;padding:24px}
+#splash,.gate{position:fixed;inset:0;z-index:900;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:var(--gh);color:#fff;padding:24px}
 #splash img,.gate .logo{width:112px;height:112px}
 #splash b,.gate .name{font-size:22px;font-weight:700;letter-spacing:.3px}
 .gate{background:var(--bg);color:var(--tx);overflow-y:auto;justify-content:flex-start;padding-top:max(7vh,24px)}
-.gate::before{content:"";position:absolute;left:0;right:0;top:0;height:250px;background:radial-gradient(circle at 88% -10%,rgba(255,255,255,.16) 0 120px,transparent 121px),linear-gradient(160deg,var(--brand2),var(--brand));border-radius:0 0 28px 28px}
+.gate::before{content:"";position:absolute;left:0;right:0;top:0;height:250px;background:radial-gradient(circle at 88% -10%,rgba(255,255,255,.16) 0 120px,transparent 121px),var(--gh);border-radius:0 0 28px 28px}
 .gate>*{position:relative}
 .gate .logo{width:76px;height:76px;border-radius:20px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
 .gate .name{color:#fff;font-size:20px}
@@ -66,7 +65,7 @@ a,.lnk{color:var(--pr);text-decoration:none;background:none;border:0;padding:0;f
 #tabs button i{font-style:normal;display:grid;place-items:center;height:24px}
 #tabs button.on{color:var(--pr)}
 #tabs button.on::before{content:"";position:absolute;top:0;width:26px;height:3px;border-radius:0 0 3px 3px;background:var(--pr)}
-#tabs .plus{flex:none;width:58px;height:58px;border-radius:50%;background:linear-gradient(140deg,var(--pr),var(--brand));color:#fff;margin-top:-22px;box-shadow:0 0 0 5px var(--sf),0 8px 18px rgba(var(--prgb),.45);align-self:flex-start}
+#tabs .plus{flex:none;width:58px;height:58px;border-radius:50%;background:var(--fab);color:var(--fabx);margin-top:-22px;box-shadow:0 0 0 5px var(--sf),0 8px 18px rgba(var(--fabrgb),.45);align-self:flex-start}
 #tabs .plus:active{transform:scale(.96)}
 @media(min-width:1024px){#side{display:flex}#tabs{display:none}#app{padding-left:var(--side)}#main{padding:20px 24px 40px}#top{padding:0 24px}#top .only-m{display:none}:root{--tabs:0px}}
 @media(max-width:1023px){.only-d{display:none!important}}
@@ -129,6 +128,17 @@ button.k:hover,.card.tap:hover{box-shadow:var(--sh2)}button.k:active,.card.tap:a
 .row .m{flex:1;min-width:0}.row .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.row .d{font-size:11.5px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px}
 .row .a{font-weight:700;white-space:nowrap;text-align:right}.row .a small{display:block;font-weight:400;font-size:11px;color:var(--t2)}
 .row.rev{opacity:.55}
+/* an entry is in two parts: the details at the left; the amount and the date in their own panel at the right */
+.row.tx,.row.tx:last-child{align-items:stretch;gap:0;padding:0;border:1px solid var(--bl);border-radius:12px;margin-bottom:8px;overflow:hidden;background:var(--sf)}
+.row.tx:last-child{margin-bottom:0}
+.row.tx .ico{margin:10px 0 10px 10px;align-self:flex-start}
+.row.tx .m{padding:9px 10px;align-self:center}
+.row.tx .t{font-size:14px}.row.tx .d{margin-top:2px}
+.row .d svg,.tag svg{display:inline-block;vertical-align:-1.5px;margin-right:3px}
+.row .x{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.row.tx .a{flex:none;min-width:100px;max-width:46%;display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:1px;padding:8px 11px;background:var(--sa);border-left:1px solid var(--bl)}
+.row.tx.t-in .a{background:#F0FDF6}.row.tx.t-out .a{background:#FEF5F5}
+.row .a small.dt{font-size:11px;color:var(--t3);margin-top:1px}
 .ico{width:38px;height:38px;border-radius:12px;background:var(--pl);color:var(--ph);display:grid;place-items:center;font-size:17px;flex:none}
 .ico.g{background:#ECFDF5;color:#047857}.ico.rd{background:#FEF2F2;color:#DC2626}.ico.bl{background:#EFF6FF;color:#2563EB}.ico.o{background:#FFF7E6;color:#B45309}.ico.vi{background:#F5F3FF;color:#6D28D9}.ico.n{background:var(--bl);color:var(--t2)}
 .tag{display:inline-block;font-size:10.5px;font-weight:600;border-radius:6px;padding:1px 6px;background:var(--bl);color:var(--t2);vertical-align:middle}
@@ -148,20 +158,21 @@ button.k:hover,.card.tap:hover{box-shadow:var(--sh2)}button.k:active,.card.tap:a
 table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;color:var(--t2);font-weight:600;font-size:11.5px;padding:7px 8px;border-bottom:1px solid var(--bd);white-space:nowrap}td{padding:8px;border-bottom:1px solid var(--bl);vertical-align:top}.tw{overflow-x:auto}
 
 /* dashboard: the coloured top, the account card with "Tap for balance", the icon shortcuts */
-.hero{position:relative;margin:-14px -14px 14px;padding:6px 14px 18px;background:linear-gradient(180deg,var(--brand) 0%,var(--brand2) 130%);border-radius:0 0 26px 26px;color:#fff;overflow:hidden}
-.hero::before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 96% 8%,rgba(255,255,255,.13) 0 86px,transparent 87px),radial-gradient(circle at -6% 108%,rgba(255,255,255,.09) 0 110px,transparent 111px);pointer-events:none}
+.hero{position:relative;margin:-14px -14px 14px;padding:6px 14px 0;color:#fff}
+/* the colour: on a phone it ends just under "Tap for balance" and the rest of the card hangs below it */
+.hero::before{content:"";position:absolute;inset:0 0 50px 0;border-radius:0 0 26px 26px;background:radial-gradient(circle at 96% 8%,rgba(255,255,255,.13) 0 86px,transparent 87px),radial-gradient(circle at -6% 108%,rgba(255,255,255,.09) 0 110px,transparent 111px),var(--gh);pointer-events:none}
 .hero>*{position:relative}
 .hello{display:flex;align-items:center;gap:12px;border:0;background:none;color:#fff;padding:0;text-align:left;min-width:0}
 .hello .av,.hme .av{box-shadow:0 0 0 2px rgba(255,255,255,.75)}
 .hello small{display:block;font-size:12.5px;opacity:.82}.hello b{display:block;font-size:19px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.acard{background:var(--sf);color:var(--tx);border-radius:18px;padding:12px 14px 12px;box-shadow:0 12px 30px rgba(0,0,0,.2)}
+.acard{background:var(--sf);color:var(--tx);border-radius:18px;padding:12px 14px 12px;box-shadow:0 8px 24px rgba(15,27,45,.16)}
 .acsel{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;padding:0;text-align:left;min-width:0}
 .acsel .ico{border-radius:50%}
 .acsel .m{flex:1;min-width:0}.acsel b{display:block;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.acsel small{display:block;font-size:11.5px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .acsel .chg{display:inline-flex;align-items:center;gap:3px;height:28px;padding:0 6px 0 10px;border-radius:14px;background:var(--pl);color:var(--ph);font-size:11.5px;font-weight:700;flex:none}
 .hero .l{font-size:11.5px;color:var(--t2);font-weight:600}
 .bal{position:relative;display:flex;align-items:center;width:100%;height:48px;margin-top:6px;padding:0 54px 0 54px;border:0;border-radius:24px;background:var(--pl);color:var(--ph);overflow:hidden;text-align:left}
-.bal .coin{position:absolute;left:5px;top:5px;width:38px;height:38px;border-radius:50%;background:linear-gradient(140deg,var(--pr),var(--brand));color:#fff;display:grid;place-items:center;font-size:19px;font-weight:700;box-shadow:0 2px 6px rgba(var(--prgb),.45)}
+.bal .coin{position:absolute;left:5px;top:5px;width:38px;height:38px;border-radius:50%;background:var(--fab);color:var(--fabx);display:grid;place-items:center;font-size:19px;font-weight:700;box-shadow:0 2px 6px rgba(var(--fabrgb),.45)}
 .bal .v{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
 .bal .eye{position:absolute;right:16px;top:14px;color:var(--ph);opacity:.75}
 .bal[data-on="1"]{padding-left:18px}
@@ -178,11 +189,23 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;co
 .q span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .q .qi{width:50px;height:50px;border-radius:17px;display:grid;place-items:center;background:var(--pl);background:color-mix(in srgb,var(--c,var(--pr)) 12%,#fff);color:var(--c,var(--pr));transition:transform .12s}
 .q:active .qi{transform:scale(.93)}.q:hover .qi{transform:translateY(-1px)}
+.qa.sm{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;padding:10px 4px 4px;margin-bottom:12px;max-width:560px}
+.qa.sm .q{gap:5px;font-size:11px;padding:2px 1px 6px}.qa.sm .q .qi{width:42px;height:42px;border-radius:14px}
 .strip{display:flex;align-items:center;gap:10px;width:100%;border:0;text-align:left;background:var(--sf);border-radius:14px;box-shadow:var(--sh);padding:10px 12px;margin-bottom:14px;font-size:13px}
 .strip .m{flex:1;min-width:0}.strip .go{color:var(--t3)}
+/* Balances on the Dashboard: a lightly coloured card — just its heading while hidden, the boxes inside it while shown */
+.balc{background:var(--pl);border:1px solid var(--gb);color:var(--tx);border-radius:18px;padding:12px 14px;margin:0 0 14px}
+.bch{display:flex;align-items:center;gap:10px}
+.bct{flex:1;min-width:0;display:flex;align-items:center;gap:10px}.bct>svg{color:var(--ph)}.bct b{display:block;font-size:15px;color:var(--ph)}.bct small{display:block;font-size:11.5px;color:var(--t2)}
+.balc .eyeb{border-color:var(--gb);background:var(--sf);color:var(--ph);flex:none}
+.balc .grid{margin:12px 0 2px}
+/* the total on the Income Tax page */
+.total{margin-top:12px;padding:16px;border-radius:16px;text-align:center;color:#fff;background:var(--gh)}
+.total .l{font-size:12px;opacity:.85;min-height:4px}.total .v{font-size:26px;font-weight:700;letter-spacing:-.01em}
 .eyeb{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:15px;border:1px solid var(--bd);background:var(--sf);font-size:12px;font-weight:600;color:var(--t2)}
 @media(min-width:1024px){
-  .hero{margin:0 0 16px;padding:22px 24px;border-radius:22px;display:flex;align-items:center;gap:24px;justify-content:space-between;background:linear-gradient(120deg,var(--brand) 0%,var(--brand2) 120%)}
+  .hero{margin:0 0 16px;padding:22px 24px;display:flex;align-items:center;gap:24px;justify-content:space-between}
+  .hero::before{inset:0;border-radius:22px;background:radial-gradient(circle at 96% 8%,rgba(255,255,255,.13) 0 86px,transparent 87px),radial-gradient(circle at -3% 118%,rgba(255,255,255,.09) 0 110px,transparent 111px),var(--gh)}
   .hello{flex:1}.acard{width:min(460px,52%);flex:none}
   .qa{grid-template-columns:repeat(8,1fr);padding:16px 10px 10px}
   @keyframes coin{from{transform:translateX(-300px)}}
@@ -237,7 +260,10 @@ button.in.sel.ph{color:var(--t3)}
 .ferr{color:var(--rd);font-size:13px;padding:0 14px 8px;flex:none}
 .sw{display:flex;gap:10px;flex-wrap:wrap}
 .sw button{display:flex;align-items:center;gap:8px;height:40px;padding:0 14px 0 6px;border-radius:20px;border:1px solid var(--bd);background:var(--sf);font-size:12.5px;font-weight:600;color:var(--t2)}
-.sw button i{width:28px;height:28px;border-radius:50%;display:block}
+.swi{width:28px;height:28px;border-radius:50%;display:block;position:relative;flex:none;font-style:normal}
+.swi b{position:absolute;right:-3px;bottom:-3px;width:13px;height:13px;border-radius:50%;border:2px solid var(--sf)}
+.swi.lg{width:40px;height:40px}.swi.lg b{width:16px;height:16px}
+.sw{margin-bottom:14px}.sw:last-of-type{margin-bottom:6px}
 .sw button.on{border-color:var(--pr);color:var(--ph);background:var(--pl)}
 
 /* shopping */
@@ -250,11 +276,11 @@ button.in.sel.ph{color:var(--t3)}
 .si .more{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}@media(min-width:700px){.si .more{grid-template-columns:110px 130px 1fr 1fr}}
 .si.rdy{box-shadow:var(--sh),inset 3px 0 0 var(--pr)}
 #cobar{position:sticky;bottom:calc(var(--tabs) + var(--ad) + env(safe-area-inset-bottom) + 6px);z-index:5;margin-top:10px}
-.cobar{background:linear-gradient(120deg,var(--brand),var(--brand2));color:#fff;border-radius:16px;padding:10px 12px;display:flex;align-items:center;gap:10px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.cobar{background:var(--gh);color:#fff;border-radius:16px;padding:10px 12px;display:flex;align-items:center;gap:10px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
 .cobar .m{flex:1}.cobar small{opacity:.8;display:block}.cobar .btn{border:0;background:#fff;color:var(--brand)}
 #toast{position:fixed;left:50%;bottom:calc(var(--tabs) + var(--ad) + 26px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:1100;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none;width:max-content;max-width:92vw}
 .tst{background:#0F1B2D;color:#fff;border-radius:12px;padding:10px 16px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.25);animation:in .15s}.tst.e{background:#991B1B}
-@media print{#side,#top,#tabs,#adz,.sh-h .xbtn,.sh-f,.noprint{display:none!important}.layer{position:static;background:none}.sheet{width:100%;height:auto}#app{display:none}body{background:#fff}}
+@media print{#side,#top,#tabs,#adz,#toast,.sh-h .xbtn,.sh-f,.noprint{display:none!important}html,body{height:auto!important;overflow:visible!important}.layer{position:static;background:none;display:block}.layer:not(:last-child){display:none}.sheet{display:block;width:100%;max-width:none;height:auto;animation:none}.sh-h{border:0;padding:0 0 8px}.sh-b{overflow:visible;padding:0}#app{display:none}body{background:#fff}}
 
 /* the header. Phone: a coloured bar — logo + name (tap = Home) · search · sync · profile (adding is the round + of the bottom bar); on the Dashboard the left side
    is the profile picture with a greeting instead. PC: page title · search box · sync · + Add Entry */
@@ -269,11 +295,11 @@ button.in.sel.ph{color:var(--t3)}
 #top .av{width:34px;height:34px;font-size:13px;border:0;padding:0}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(max-width:1023px){
-  #top{gap:8px;padding:0 12px;background:var(--brand);border-bottom:0;color:#fff}
+  #top{gap:8px;padding:0 12px;background:var(--gh);border-bottom:0;color:#fff}
   .hbrand{color:#fff}.hbrand img{box-shadow:0 0 0 1.5px rgba(255,255,255,.55)}
   .hbtn,.sync{border-color:transparent;background:rgba(255,255,255,.14);color:#fff}
   .sync{width:36px;height:36px;padding:0;border-radius:12px;justify-content:center;position:relative}
-  .sync svg{display:block}.sync #syncT{display:none}.sync .dot{position:absolute;top:4px;right:4px;width:7px;height:7px;box-shadow:0 0 0 2px var(--brand)}
+  .sync svg{display:block}.sync #syncT{display:none}.sync .dot{position:absolute;top:4px;right:4px;width:7px;height:7px;box-shadow:0 0 0 2px var(--brand2)}
   .sync.busy svg{animation:spin 1s linear infinite}
   #top .hadd{display:none}
   #top #hAv{box-shadow:0 0 0 2px rgba(255,255,255,.7)}

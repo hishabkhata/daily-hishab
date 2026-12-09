@@ -19,7 +19,10 @@ pages.settings = { title: 'Settings', render() {
   const u = Acc.me() || {}, a = sync.account(), admin = A.isAdmin(), owner = Acc.isOwnerDevice(), pl = Acc.plan(), conf = sync.configured();
   let x = card('You', '<div style="display:flex;gap:14px;align-items:center;margin-bottom:14px"><button class="avw" data-a="setPhoto" aria-label="Change your profile picture">' + avatar(u, 'xl') + '<span class="cam">' + ic('camera', 15) + '</span></button><div style="min-width:0"><b style="font-size:16px">' + h(u.name || '') + '</b><div class="sm mut">' + h(u.role === 'Admin' ? (u.owner ? 'Owner · Admin' : 'Admin') : 'Staff · Accountant') + (a ? ' · ' + h(a.email) : '') + '</div></div></div>' +
     '<div class="bar" style="margin:0"><button class="btn" data-a="setPhoto">' + (u.pic ? 'Change photo' : 'Add photo') + '</button>' + (u.pic ? '<button class="btn" data-a="delPhoto">Remove photo</button>' : '') + '<button class="btn" data-a="setName">Change name</button><button class="btn" data-a="setPin">Change PIN</button><button class="btn" data-a="lockNow">Lock now</button></div>');
-  x += card('Appearance', '<div class="fl">Colour</div><div class="sw">' + THEMES.map(t => '<button data-a="theme" data-t="' + t[0] + '" class="' + (theme() === t[0] ? 'on' : '') + '"><i style="background:linear-gradient(140deg,' + t[2] + ',' + t[3] + ')"></i>' + t[1] + '</button>').join('') + '</div><div class="hint">The colour is kept on this device only.</div>');
+  // Appearance: closed, it shows only the colours in use; "Change" opens the palette
+  const cur = THEMES().find(t => t[0] === theme()) || THEMES()[0], swi = (t, cls) => '<i class="swi' + (cls || '') + '" style="background:' + (t[5] ? 'linear-gradient(90deg,' + t[3][0] + ' 50%,' + t[4] + ' 50%)' : 'linear-gradient(90deg,' + t[3].join(',') + ')') + '">' + (t[5] ? '<b style="background:' + t[5] + '"></b>' : '') + '</i>';
+  if (cur) x += card('Appearance', '<button class="acsel" data-a="themeOpen" aria-expanded="' + themeOpen + '">' + swi(cur, ' lg') + '<span class="m"><b>' + h(cur[1]) + '</b><small>' + h(cur[2]) + ' · kept on this device</small></span><span class="chg">' + (themeOpen ? 'Close' : 'Change') + ic('chev', 14, 2.4) + '</span></button>' +
+    (themeOpen ? '<div style="margin-top:14px">' + THEME_GROUPS.map(g => '<div class="fl">' + g + '</div><div class="sw">' + THEMES().filter(t => t[2] === g).map(t => '<button data-a="theme" data-t="' + t[0] + '" class="' + (cur[0] === t[0] ? 'on' : '') + '" aria-pressed="' + (cur[0] === t[0]) + '">' + swi(t) + h(t[1]) + '</button>').join('') + '</div>').join('') + '<div class="hint">A colour set uses one colour for the top, one for buttons and one for the round +.</div></div>' : ''));
   x += card('Google Drive sync', !conf ? '<div class="note">Google sign-in is not set up in this copy of the app yet (config.js). The book is kept <b>on this device only</b> — download a backup file regularly.</div>'
     : !a ? '<p class="sm mut" style="margin-bottom:10px">Connect a Google account to keep a copy of the book in your own Google Drive and use it on your other devices.</p><button class="btn p" data-a="gSignIn">Continue with Google</button>'
     : kv('Google account', h(a.email)) + kv('Status', h(syncText()) + (sync.state.error ? '<div class="sm neg">' + h(sync.state.error) + '</div>' : '')) + kv('Last synced', ago(local('lastSync'))) + (local('unsynced') ? kv('Waiting to upload', 'yes') : '') +
@@ -55,12 +58,11 @@ acts.setPhoto = async () => { const f = await pickFile('image/*'); if (!f) retur
   const r = A.saveUser(Object.assign({}, Acc.me(), { pic })); toast(r.error || 'Profile picture saved ✓', !!r.error); };
 acts.delPhoto = async () => { if (!(await ask('Remove your profile picture?', 'Remove', true))) return; const u = Object.assign({}, Acc.me()); delete u.pic; const r = A.saveUser(u); toast(r.error || 'Removed', !!r.error); };
 // ---- appearance (this device)
-const THEMES = [['green', 'Green', '#059669', '#01452E'], ['blue', 'Sky blue', '#1D5FD1', '#0B2A5B'], ['purple', 'Purple', '#6D3FD1', '#2A1A5E'], ['teal', 'Teal', '#0E7C8C', '#0C2F3A']];
-const theme = () => document.documentElement.getAttribute('data-theme') || 'green';
-acts.theme = el => { const t = THEMES.find(x => x[0] === el.dataset.t) || THEMES[0], root = document.documentElement;
-  if (t[0] === 'green') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t[0]);
-  try { if (t[0] === 'green') localStorage.removeItem('dh_theme'); else localStorage.setItem('dh_theme', t[0]); } catch (e) { /* stays for this visit only */ }
-  const m = document.querySelector('meta[name=theme-color]'); if (m) m.setAttribute('content', t[3]); render(); };
+// the list of themes and the code that applies one are in js/theme.js (it runs before the first paint)
+const THEMES = () => window.DH_THEMES || [], THEME_GROUPS = ['One colour', 'Gradient', 'Colour set'], theme = () => (window.dhThemeNow ? window.dhThemeNow() : 'green');
+let themeOpen = false;
+acts.themeOpen = () => { themeOpen = !themeOpen; render(); };
+acts.theme = el => { if (window.dhTheme) window.dhTheme(el.dataset.t); render(); };
 acts.setName = () => { const u = Acc.me(); form({ title: 'Your name', values: { name: u.name }, focus: 'name', fields: [{ k: 'name', label: 'Name', req: true }], onSubmit: (v, F) => { const r = A.saveUser(Object.assign({}, u, { name: v.name })); if (r.error) return r.error; Acc.startSession(r.user); F.close(); toast('Saved ✓'); } }); };
 acts.setPin = () => { const u = Acc.me(), n = Acc.pinLen(u.role);
   form({ title: 'Change PIN', values: { old: '', p1: '', p2: '' }, focus: 'old', fields: [{ k: 'old', label: 'Current PIN', type: 'password', mode: 'numeric', max: 6, req: true }, { k: 'p1', label: 'New PIN (' + n + ' digits)', type: 'password', mode: 'numeric', max: n, req: true }, { k: 'p2', label: 'New PIN again', type: 'password', mode: 'numeric', max: n, req: true }],
