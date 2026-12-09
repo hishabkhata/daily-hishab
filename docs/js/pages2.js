@@ -1,7 +1,7 @@
 // Daily Hishab — pages: Shopping List, Investments, Projects, Reports, Income Tax, Categories.
 import { S, get, list, getD, setting } from './store.js';
 import * as A from './actions.js';
-import { pages, acts, inputs, h, sheet, ask, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, softNext, $, choose, ico } from './ui.js';
+import { pages, acts, inputs, h, sheet, ask, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, softNext, $, choose, ico, hue, bcard } from './ui.js';
 import { balances, periodSummary, incomeRows, expenseRows, projectTotals, unassignedCosts, taxNet, accCur, symOf, rateOf, currencies, typeLabel, isLive, INCOME_TYPES, EXPENSE_TYPES, NO_CASH, INV_TYPES, srcLabel } from './ledger.js';
 import { EMI_MONTHS, installment, firstBill, cardOverview } from './cards.js';
 import { curFYStart, fyLabel, fyRange, calcTax } from './tax.js';
@@ -105,9 +105,10 @@ pages.investments = { title: 'Investments', render() {
   const D = getD(), inv = list('inv'); let tc = 0, tv = 0, tp = 0; inv.forEach(v => { const d = D.inv[v.id]; tc += d.cap; tv += d.cap + num(v.gain); tp += d.profit; });
   const tx = D.live.filter(t => INV_TYPES.indexOf(t.type) >= 0);
   return '<div class="bar noprint"><button class="btn p" data-a="addInv">+ Investment</button><button class="btn" data-a="addEntry" data-type="new_investment">Put money in</button><button class="btn" data-a="addEntry" data-type="profit_received">Profit received</button><button class="btn" data-a="addEntry" data-type="capital_withdrawal">Take money out</button></div>' +
-    '<div class="grid">' + kpi('Capital', money(tc)) + kpi('Valuation', money(tv)) + kpi('Profit received', money(tp), 'pos') + kpi('Gain', money(tv - tc), tv - tc >= 0 ? 'pos' : 'neg') + '</div><div class="grid w">' +
+    '<div class="grid">' + kpi('Capital', money(tc)) + kpi('Valuation', money(tv)) + kpi('Profit received', money(tp), 'pos') + kpi('Gain', money(tv - tc), tv - tc >= 0 ? 'pos' : 'neg') + '</div><div class="grid x">' +
     (inv.sort((a, b) => D.inv[b.id].cap - D.inv[a.id].cap).map(v => { const d = D.inv[v.id], g = num(v.gain), roi = d.cap ? Math.round((d.profit + g) / d.cap * 1000) / 10 : 0;
-      return '<button class="card tap" data-a="editInv" data-id="' + h(v.id) + '"><b>' + h(v.name) + '</b>' + (v.st === 'Closed' ? ' <span class="tag">Closed</span>' : '') + '<div style="font-size:19px;font-weight:700;margin:4px 0">' + money(d.cap) + '</div><div class="sm mut">Capital · ROI ' + roi + '% · tap to update the valuation</div><div class="sm" style="margin-top:6px">Value <b>' + money(d.cap + g) + '</b> · Profit <b class="pos">' + money(d.profit) + '</b> · Gain <b class="' + (g >= 0 ? 'pos' : 'neg') + '">' + money(g) + '</b></div></button>'; }).join('') || '<div class="empty">No investments yet</div>') + '</div>' +
+      return bcard({ attrs: 'data-a="editInv" data-id="' + h(v.id) + '"', color: hue(v.name), icon: 'trend', name: h(v.name), tags: v.st === 'Closed' ? '<span class="tag">Closed</span>' : '', amount: money(d.cap), label: 'Capital',
+        info: [['Value', money(d.cap + g)], ['Profit', money(d.profit), 'pos'], ['Gain', money(g), g >= 0 ? 'pos' : 'neg'], ['ROI', roi + '%']], note: 'Tap the card to update the valuation' }); }).join('') || '<div class="empty">No investments yet</div>') + '</div>' +
     card('Investment entries', paged('inv', tx, t => txRow(t), 'No investment entries'));
 } };
 acts.addInv = () => investmentForm(''); acts.editInv = el => investmentForm('', null, el.dataset.id);
@@ -116,8 +117,9 @@ acts.addInv = () => investmentForm(''); acts.editInv = el => investmentForm('', 
 pages.projects = { title: 'Projects', render() {
   const P = projectTotals(S.B, getD()), prj = list('prj'); let ti = 0, tc = 0;
   const cards = prj.map(j => { const x = P[j.id] || { inc: 0, cost: 0, chg: 0 }, pr = x.inc - x.cost - x.chg; ti += x.inc; tc += x.cost + x.chg;
-    return '<button class="card tap" data-a="prj" data-id="' + h(j.id) + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>📁 ' + h(j.name) + '</b><span class="tag ' + (j.st === 'Completed' ? '' : 'g') + '">' + h(j.st || 'Active') + '</span></div><div class="sm mut">' + h(j.type || '') + '</div><div style="font-size:19px;font-weight:700;margin:6px 0" class="' + (pr >= 0 ? 'pos' : 'neg') + '">' + money(pr) + ' <span class="sm mut" style="font-weight:400">profit</span></div><div class="sm">Income <b>' + money(x.inc) + '</b> · Costs <b>' + money(x.cost) + '</b>' + (x.chg ? ' · Charges <b>' + money(x.chg) + '</b>' : '') + '</div></button>'; }).join('');
-  return '<div class="bar noprint"><button class="btn p" data-a="addPrj">+ Project</button></div><div class="grid">' + kpi('Project income', money(ti), 'pos') + kpi('Costs & charges', money(tc), 'neg') + kpi('Profit', money(ti - tc), ti - tc >= 0 ? 'pos' : 'neg') + kpi('Projects', prj.length) + '</div><div class="grid w">' + (cards || '<div class="empty">No projects yet. Add one, then choose it in Add Entry.</div>') + '</div>';
+    return bcard({ attrs: 'data-a="prj" data-id="' + h(j.id) + '"', color: hue(j.name), icon: 'folder', name: h(j.name), tags: '<span class="tag ' + (j.st === 'Completed' ? '' : 'g') + '">' + h(j.st || 'Active') + '</span>', amount: money(pr), amountCls: pr >= 0 ? 'pos' : 'neg', label: 'Profit',
+      info: [['Income', money(x.inc)], ['Costs', money(x.cost)]].concat(x.chg ? [['Charges', money(x.chg)]] : []), note: h(j.type || '') }); }).join('');
+  return '<div class="bar noprint"><button class="btn p" data-a="addPrj">+ Project</button></div><div class="grid">' + kpi('Project income', money(ti), 'pos') + kpi('Costs & charges', money(tc), 'neg') + kpi('Profit', money(ti - tc), ti - tc >= 0 ? 'pos' : 'neg') + kpi('Projects', prj.length) + '</div><div class="grid x">' + (cards || '<div class="empty">No projects yet. Add one, then choose it in Add Entry.</div>') + '</div>';
 } };
 acts.addPrj = () => projectForm(''); acts.editPrj = el => projectForm('', null, el.dataset.id);
 acts.prj = el => { const id = el.dataset.id;

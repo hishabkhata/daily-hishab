@@ -87,13 +87,39 @@ body.has-ad #tabs{border-radius:0}
 .chip.on{background:var(--pr);border-color:var(--pr);color:#fff;box-shadow:0 3px 8px rgba(var(--prgb),.3)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:14px}
 .grid.w{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.grid.x{grid-template-columns:repeat(auto-fill,minmax(min(310px,100%),1fr))}
 .k{background:var(--sf);border-radius:14px;box-shadow:var(--sh);padding:12px 14px;min-width:0;border:0;text-align:left;display:flex;flex-direction:column;justify-content:flex-start;width:100%}
 button.k,.card.tap{transition:box-shadow .15s,transform .15s}
 button.k:hover,.card.tap:hover{box-shadow:var(--sh2)}button.k:active,.card.tap:active{transform:scale(.985)}
+.kw{display:flex;flex-direction:column;min-width:0}
+.kn{font-size:11px;line-height:1.35;color:var(--t2);padding:5px 6px 0;overflow-wrap:anywhere}
 .k .l{font-size:11.5px;color:var(--t2);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.k .v{font-size:18px;font-weight:700;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-.01em}.k .s{font-size:11px;color:var(--t2);margin-top:2px}
 .k .v.msk,.v2.msk{color:var(--t3);letter-spacing:.12em}
 .card{background:var(--sf);border-radius:var(--r);box-shadow:var(--sh);padding:14px;margin-bottom:14px;min-width:0}
 .card.tap{cursor:pointer;border:0;text-align:left;width:100%;display:block;margin:0}
+.card.rev{opacity:.6}
+/* an account: the name on a light tint of its own colour at the left, the amount at the right */
+.card.tap.ac{display:flex;align-items:stretch;padding:0;overflow:hidden;min-height:68px}
+.ac .an{flex:1.3;min-width:0;display:flex;align-items:center;gap:10px;padding:11px 12px;background:var(--sa);background:color-mix(in srgb,var(--c) 10%,#fff)}
+.ac .an>span{min-width:0}
+.ac .an b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tx);color:color-mix(in srgb,var(--c) 62%,#0F1B2D)}
+.ac .an small{display:block;font-size:11.5px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ac .an .ico{background:#fff}
+.ac .aa{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;padding:10px 14px;text-align:right}
+.ac .aa b{font-size:17px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.ico.br{background:color-mix(in srgb,var(--c) 13%,#fff);color:var(--c)}
+/* investments, projects, credit cards: the name on a coloured strip; under it the amount at the left, the details at the right */
+.card.tap.bc{padding:0;overflow:hidden}
+.bc .bh{display:flex;align-items:center;gap:8px;padding:9px 14px;font-weight:700;font-size:14px;background:var(--pl);background:color-mix(in srgb,var(--c) 13%,#fff);color:var(--tx);color:color-mix(in srgb,var(--c) 68%,#0F1B2D)}
+.bc .bh .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bc .bh .tag{background:rgba(255,255,255,.75);flex:none}
+.bc .bb{display:flex;align-items:center;gap:12px;padding:12px 14px}
+.bc .bl{flex:none;max-width:54%;min-width:0}
+.bc .bl b{display:block;font-size:19px;font-weight:700;white-space:nowrap;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.bc .bl small{display:block;font-size:11.5px;color:var(--t2);margin-top:1px}
+.bc .br{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--t2);border-left:1px solid var(--bl);padding-left:12px}
+.bc .br .kl{display:flex;justify-content:space-between;gap:8px}.bc .br .kl>span{white-space:nowrap}.bc .br b{color:var(--tx);font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}.bc .br b.pos{color:var(--ok)}.bc .br b.neg{color:var(--rd)}
+.bc .br>span{display:block}.bc .br .prog{display:block;height:6px;margin:1px 0 3px}
 .card h3,.sec{font-size:14px;font-weight:700;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px}
 .sec{margin:20px 2px 10px;color:var(--tx)}
 .sec .lnk{font-size:12.5px;display:inline-flex;align-items:center;gap:5px}
@@ -230,7 +256,7 @@ button.in.sel.ph{color:var(--t3)}
 .tst{background:#0F1B2D;color:#fff;border-radius:12px;padding:10px 16px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.25);animation:in .15s}.tst.e{background:#991B1B}
 @media print{#side,#top,#tabs,#adz,.sh-h .xbtn,.sh-f,.noprint{display:none!important}.layer{position:static;background:none}.sheet{width:100%;height:auto}#app{display:none}body{background:#fff}}
 
-/* the header. Phone: a coloured bar — logo + name (tap = Home) · search · sync · + · profile; on the Dashboard the left side
+/* the header. Phone: a coloured bar — logo + name (tap = Home) · search · sync · profile (adding is the round + of the bottom bar); on the Dashboard the left side
    is the profile picture with a greeting instead. PC: page title · search box · sync · + Add Entry */
 .hbrand{display:flex;align-items:center;gap:8px;border:0;background:none;padding:0;font-weight:700;font-size:15.5px;color:var(--pr);white-space:nowrap;min-width:0}
 .hbrand img{width:28px;height:28px;border-radius:8px}
@@ -249,8 +275,7 @@ button.in.sel.ph{color:var(--t3)}
   .sync{width:36px;height:36px;padding:0;border-radius:12px;justify-content:center;position:relative}
   .sync svg{display:block}.sync #syncT{display:none}.sync .dot{position:absolute;top:4px;right:4px;width:7px;height:7px;box-shadow:0 0 0 2px var(--brand)}
   .sync.busy svg{animation:spin 1s linear infinite}
-  .hadd{width:38px;padding:0}.hadd span{display:none}
-  #top .btn.p.hadd{background:#fff;border-color:#fff;color:var(--brand);box-shadow:none;border-radius:12px}
+  #top .hadd{display:none}
   #top #hAv{box-shadow:0 0 0 2px rgba(255,255,255,.7)}
   body[data-page=dashboard] #top .hme{display:flex}
   body[data-page=dashboard] #top .hbrand,body[data-page=dashboard] #top #hAv{display:none}

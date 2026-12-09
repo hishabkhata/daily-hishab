@@ -258,7 +258,16 @@ export function form(cfg) {
 }
 
 // ---------------------------------------------------------------- small HTML helpers used by the pages
-export const kpi = (label, value, cls, sub, act) => '<' + (act ? 'button data-a="' + act + '"' : 'div') + ' class="k"><div class="l">' + label + '</div><div class="v ' + (cls || '') + '">' + value + '</div>' + (sub ? '<div class="s">' + sub + '</div>' : '') + '</' + (act ? 'button' : 'div') + '>';
+// A figure in a box. Its note (sub), when there is one, is written under the box — not inside it.
+export const kpi = (label, value, cls, sub, act) => '<div class="kw"><' + (act ? 'button data-a="' + act + '"' : 'div') + ' class="k"><div class="l">' + label + '</div><div class="v ' + (cls || '') + '">' + value + '</div></' + (act ? 'button' : 'div') + '>' + (sub ? '<div class="kn">' + sub + '</div>' : '') + '</div>';
+// A colour for a name, always the same for the same name (cards of investments, projects, and accounts whose brand is not known)
+const HUES = ['#2563EB', '#7C3AED', '#0891B2', '#DB2777', '#D97706', '#059669', '#4F46E5', '#DC2626'];
+export const hue = s => { let n = 7; s = String(s || ''); for (let i = 0; i < s.length; i++) n = (n * 31 + s.charCodeAt(i)) >>> 0; return HUES[n % HUES.length]; };
+// A card with the name on a coloured strip at the top; under it the amount at the left and the details at the right. A note goes under the card.
+// o: {attrs, color, icon, name, tags, amount, amountCls, label, info: [[label, value, cls] or html], note}
+export const bcard = o => '<div class="kw"><button class="card tap bc" ' + o.attrs + ' style="--c:' + o.color + '"><span class="bh">' + (o.icon ? ic(o.icon, 17) : '') + '<span class="t">' + o.name + '</span>' + (o.tags || '') + '</span>' +
+  '<span class="bb"><span class="bl"><b class="' + (o.amountCls || '') + '">' + o.amount + '</b><small>' + o.label + '</small></span><span class="br">' + o.info.map(r => (typeof r === 'string' ? '<span>' + r + '</span>' : '<span class="kl"><span>' + r[0] + '</span><b class="' + (r[2] || '') + '">' + r[1] + '</b></span>')).join('') + '</span></span></button>' +
+  (o.note ? '<div class="kn">' + o.note + '</div>' : '') + '</div>';
 export const kv = (l, v, cls) => '<div class="kv' + (cls === 'tot' ? ' tot' : '') + '"><span>' + l + '</span><span class="' + (cls && cls !== 'tot' ? cls : '') + '">' + v + '</span></div>';
 const PALETTE = ['#059669', '#2563EB', '#7C3AED', '#D97706', '#E11D48', '#0891B2', '#4F46E5', '#6B7280', '#DC2626', '#9CA3AF'];
 export function breakdown(title, map, total, cls) {

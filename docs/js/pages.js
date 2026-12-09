@@ -1,7 +1,7 @@
 // Daily Hishab — pages: Dashboard, Entries, Income, Expense, Payments, Accounts (cards, deposits, loans), People.
 import { S, get, list, getD } from './store.js';
 import * as A from './actions.js';
-import { pages, acts, inputs, h, sheet, ask, menu, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, pref, setPref, showPage, view, choose, ic, ico, avatar, greeting } from './ui.js';
+import { pages, acts, inputs, h, sheet, ask, menu, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, pref, setPref, showPage, view, choose, ic, ico, avatar, greeting, hue, bcard } from './ui.js';
 import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, NON_EDITABLE, standing, srcLabel } from './ledger.js';
 import { cardOverview, EMI_MONTHS, installment } from './cards.js';
 import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, byDateAsc, lc } from './util.js';
@@ -13,7 +13,12 @@ const ICON = { income: ['in', 'g'], expense: ['out', 'rd'], credit_purchase: ['b
   receive_payment: ['in', 'g'], make_payment: ['out', 'o'], advance_payment: ['out', 'o'], pay_bill: ['bill', 'o'], new_investment: ['trend', 'bl'], profit_received: ['trend', 'g'], capital_withdrawal: ['trend', 'o'], new_deposit: ['safe', 'bl'], deposit_withdrawal: ['safe', 'g'], new_fdr: ['safe', 'bl'], fdr_interest: ['safe', 'g'],
   adjustment: ['sliders', 'n'], opening_balance: ['check', 'n'], settlement: ['swap', 'n'] };
 const ACC_ICON = { cash: 'cash', bank: 'bank', mfs: 'phone', wallet: 'globe', cc: 'card' }, ACC_KIND = { cash: 'Cash', bank: 'Bank', mfs: 'Mobile banking', wallet: 'Wallet', cc: 'Credit card' };
-export const accIco = a => ico(ACC_ICON[a.type] || 'bank', a.type === 'cc' ? 'vi' : a.type === 'mfs' ? 'rd' : a.type === 'wallet' ? 'bl' : '');
+// The colour of an account: close to its brand's when the name is a known one (bKash, Nagad, a bank, a wallet…), green for cash,
+// otherwise one of a fixed set. Used lightly: a tint behind the name and the colour of the icon.
+const BRANDS = [[/bkash|বিকাশ/i, '#E2136E'], [/nagad|নগদ/i, '#EC6A1F'], [/rocket|রকেট/i, '#8C3494'], [/upay|উপায়/i, '#B88A00'], [/dutch|dbbl/i, '#1E7B3C'], [/eastern|\bebl\b/i, '#0B5CAB'], [/city/i, '#D71920'], [/brac/i, '#0A4EA3'], [/islami|ibbl/i, '#0A8A4A'],
+  [/standard chartered|\bscb\b/i, '#0473EA'], [/hsbc/i, '#DB0011'], [/\bucb\b/i, '#D6001C'], [/payoneer/i, '#F0540F'], [/paypal/i, '#003087'], [/\bwise\b/i, '#3A8F1F'], [/skrill/i, '#862165'], [/binance/i, '#B88A00'], [/visa/i, '#1A1F71'], [/master/i, '#D9001B'], [/amex|american express/i, '#016FD0']];
+export const accColor = a => { const b = BRANDS.find(x => x[0].test(a.name || '')); return b ? b[1] : a.type === 'cash' ? '#059669' : hue(a.name); };
+export const accIco = a => '<div class="ico br" style="--c:' + accColor(a) + '">' + ic(ACC_ICON[a.type] || 'bank', 19) + '</div>';
 export function amountHtml(t) {
   const B = S.B, a = num(t.amt), ac = t.acc ? accCur(B, t.acc) : 'BDT';
   if (t.type === 'settlement') return '<span class="mut">' + money(t.net) + '</span>';
@@ -98,7 +103,6 @@ pages.dashboard = { title: 'Dashboard', leave() { balOn = false; }, render() {
   let label = 'Available Balance', value = money(b.liquid), approx = '';
   if (acc) { const c = acc.cur || 'BDT', bal = D.acc[acc.id] || 0, card = acc.type === 'cc' ? cc.find(x => x.id === acc.id) : null;
     label = card ? 'Card due' : 'Balance'; value = card ? money(card.outstanding) : units(bal, symOf(B, c).trim()); if (c !== 'BDT') approx = '≈ ' + money(bal * rateOf(B, c)); }
-  const hid = (v, cls) => (balOn ? [v, cls || ''] : [MASK, 'msk']), tile = (lbl, v, cls, sub, act) => { const m = hid(v, cls); return kpi(lbl, m[0], m[1], balOn ? sub : '', act); };
   let x = '<section class="hero"><button class="hello only-d" data-a="me" aria-label="Your profile">' + avatar(u, 'lg') + '<span><small>' + greeting() + ',</small><b>' + h(u.name) + '</b></span></button>' +
     '<div class="acard"><button class="acsel" data-a="dashAcc" aria-label="Choose the account shown here">' + (acc ? accIco(acc) : ico('wallet')) + '<span class="m"><b>' + h(acc ? acc.name : 'All accounts') + '</b><small>' + h(acc ? accSub(acc) : 'Cash, bank & mobile · ' + nAcc + ' account' + (nAcc === 1 ? '' : 's')) + '</small></span><span class="chg">Change' + ic('chev', 14, 2.4) + '</span></button>' +
     '<div class="l" style="margin-top:12px">' + label + '</div>' +
@@ -108,10 +112,12 @@ pages.dashboard = { title: 'Dashboard', leave() { balOn = false; }, render() {
     q('bill', 'Pay Bill', '#D97706', 'data-a="addEntry" data-type="pay_bill"') + q('cart', 'Shopping', '#0891B2', 'data-a="nav" data-nav="shopping"') + q('chart', 'Reports', '#4F46E5', 'data-a="nav" data-nav="reports"') + q('grid', 'All pages', '#475569', 'data-a="more"') + '</div>';
   if (todo.length) x += '<button class="strip" data-a="nav" data-nav="shopping">' + ico('cart', 'bl') + '<span class="m"><b>' + todo.length + '</b> item' + (todo.length > 1 ? 's' : '') + ' to buy' + (ready ? ' · <span class="pos b">' + ready + ' ready to check out</span>' : '') + '</span><span class="go">' + ic('right', 18) + '</span></button>';
   x += '<div class="sec"><span>Income &amp; expense</span></div>' + periodBar('dash') + '<div class="grid">' + kpi('Income', money(p.inc), 'pos', [p.prj ? 'incl. project profit ' + money(p.prj) : '', p.chg ? 'after ' + money(p.chg) + ' charges' : ''].filter(Boolean).join(' · '), 'goInc') + kpi('Expense', money(p.exp), 'neg', '', 'goExp') + kpi('Net surplus', money(p.net), p.net >= 0 ? 'pos' : 'neg') + kpi('Received', money(p.rec), '', '', 'goPay') + kpi('Paid', money(p.pay), '', '', 'goPay') + '</div>';
-  x += '<div class="sec"><span>Balances</span><button class="eyeb" data-a="balToggle" data-on="' + (balOn ? 1 : 0) + '">' + ic(balOn ? 'eyeoff' : 'eye', 15) + (balOn ? 'Hide' : 'Show') + '</button></div><div class="grid">' + tile('Cash', money(b.cash), '', '', 'goAcc') + tile('Bank & Mobile', money(b.bankMfs), '', '', 'goAcc') +
-    Object.keys(b.foreign).map(c => tile(h(c) + ' wallets', units(b.foreign[c], symOf(B, c).trim()), '', '≈ ' + money(b.foreign[c] * rateOf(B, c)), 'goAcc')).join('') +
-    tile('Deposits & FDR', money(b.dep + b.fdr), '', '', 'goAcc') + tile('Investments', money(b.inv), '', b.prof ? 'profit received ' + money(b.prof) : '', 'goInv') + tile('Receivable (পাওনা)', money(b.rec), 'pos', '', 'goPpl') + tile('Payable (দেনা)', money(b.pay), 'neg', '', 'goPpl') +
-    (cc.length ? tile('Credit card due', money(ccDue), ccDue ? 'neg' : '', 'this month ' + money(ccNow) + ' · next ' + money(ccNext), 'goAcc') : '') + '</div>';
+  x += '<div class="sec"><span>Balances</span><button class="eyeb" data-a="balToggle" data-on="' + (balOn ? 1 : 0) + '">' + ic(balOn ? 'eyeoff' : 'eye', 15) + (balOn ? 'Hide' : 'Show') + '</button></div>';
+  // the whole section is there only while balances are shown — not boxes with dots
+  if (balOn) x += '<div class="grid">' + kpi('Cash', money(b.cash), '', '', 'goAcc') + kpi('Bank & Mobile', money(b.bankMfs), '', '', 'goAcc') +
+    Object.keys(b.foreign).map(c => kpi(h(c) + ' wallets', units(b.foreign[c], symOf(B, c).trim()), '', '≈ ' + money(b.foreign[c] * rateOf(B, c)), 'goAcc')).join('') +
+    kpi('Deposits & FDR', money(b.dep + b.fdr), '', '', 'goAcc') + kpi('Investments', money(b.inv), '', b.prof ? 'profit received ' + money(b.prof) : '', 'goInv') + kpi('Receivable (পাওনা)', money(b.rec), 'pos', '', 'goPpl') + kpi('Payable (দেনা)', money(b.pay), 'neg', '', 'goPpl') +
+    (cc.length ? kpi('Credit card due', money(ccDue), ccDue ? 'neg' : '', 'this month ' + money(ccNow) + ' · next ' + money(ccNext), 'goAcc') : '') + '</div>';
   const recent = D.live.filter(t => t.date >= r.from && t.date <= r.to).slice(0, 12);
   return x + card('Recent entries', '<div class="rows">' + (recent.map(t => txRow(t)).join('') || '<div class="empty">No entries in this period. Tap + to add the first one.</div>') + '</div>', '<button class="lnk" data-a="nav" data-nav="entries">All →</button>');
 } };
@@ -195,15 +201,18 @@ pages.payments = { title: 'Payments', render() {
 } };
 
 // ---------------------------------------------------------------- Accounts: accounts, credit cards, deposits & FDR, loans
-const billLine = c => { const b = c.bill; return 'This month <b class="' + (b.remaining ? 'neg' : 'pos') + '">' + money(b.remaining) + '</b>' + (b.due ? ' <span class="mut">by ' + shortDate(b.due) + '</span>' : '') + ' · Next month <b>' + money(b.next) + '</b>'; };
 pages.accounts = { title: 'Accounts', render() {
   const B = S.B, D = getD(), b = balances(B, D), cc = cardOverview(B, D, today()), accs = list('acc').filter(a => a.type !== 'cc');
-  const acCard = a => { const c = a.cur || 'BDT', bal = D.acc[a.id] || 0; return '<button class="card tap' + (a.st === 'Inactive' ? ' rev' : '') + '" data-a="acc" data-id="' + h(a.id) + '"><div style="display:flex;gap:10px;align-items:center">' + accIco(a) + '<div class="m" style="min-width:0;flex:1"><div class="b" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(a.name) + '</div><div class="sm mut">' + h(ACC_KIND[a.type] || a.type) + (a.st === 'Inactive' ? ' · hidden' : '') + '</div></div></div><div class="v b ' + (bal < 0 ? 'neg' : '') + '" style="font-size:19px;margin-top:8px">' + units(bal, symOf(B, c).trim()) + '</div>' + (c !== 'BDT' ? '<div class="sm mut">≈ ' + money(bal * rateOf(B, c)) + '</div>' : '') + '</button>'; };
+  // an account: at the left its name on a light tint of its own colour, at the right the amount; a note (the value in ৳ of a foreign balance) goes under the card
+  const acCard = a => { const c = a.cur || 'BDT', bal = D.acc[a.id] || 0;
+    return '<div class="kw"><button class="card tap ac' + (a.st === 'Inactive' ? ' rev' : '') + '" data-a="acc" data-id="' + h(a.id) + '" style="--c:' + accColor(a) + '"><span class="an">' + accIco(a) + '<span><b>' + h(a.name) + '</b><small>' + h(ACC_KIND[a.type] || a.type) + (a.st === 'Inactive' ? ' · hidden' : '') + '</small></span></span>' +
+      '<span class="aa"><b class="' + (bal < 0 ? 'neg' : '') + '">' + units(bal, symOf(B, c).trim()) + '</b></span></button>' + (c !== 'BDT' ? '<div class="kn">≈ ' + money(bal * rateOf(B, c)) + '</div>' : '') + '</div>'; };
   let x = '<div class="bar noprint"><button class="btn p" data-a="addAcc">+ Account</button><button class="btn" data-a="addAcc" data-type="cc">+ Credit card</button><button class="btn" data-a="addEntry" data-type="new_deposit">+ Deposit</button><button class="btn" data-a="addEntry" data-type="new_fdr">+ FDR</button><button class="btn" data-a="addEntry" data-type="loan_given">+ Loan</button><button class="btn" data-a="addEntry" data-type="transfer">⇄ Transfer</button></div>';
   x += '<div class="grid">' + kpi('Available (৳)', money(b.liquid)) + kpi('Foreign wallets', '≈ ' + money(b.foreignBdt)) + kpi('Deposits & FDR', money(b.dep + b.fdr)) + (cc.length ? kpi('Credit card due', money(-b.cc), b.cc < 0 ? 'neg' : '') : '') + '</div>';
-  x += '<div class="sec">Cash, bank, mobile &amp; wallets</div><div class="grid w">' + (accs.filter(a => a.st !== 'Inactive').map(acCard).join('') || '<div class="empty">No accounts yet</div>') + accs.filter(a => a.st === 'Inactive').map(acCard).join('') + '</div>';
-  if (cc.length) x += '<div class="sec">Credit cards</div><div class="grid w">' + cc.map(c => '<button class="card tap" data-a="card" data-id="' + h(c.id) + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>💳 ' + h(c.name) + '</b><span class="b ' + (c.outstanding ? 'neg' : '') + '">' + money(c.outstanding) + '</span></div>' +
-    (c.limit ? '<div class="prog" style="margin:8px 0 4px"><i style="width:' + c.usedPct + '%;background:' + (c.usedPct > 85 ? 'var(--rd)' : 'var(--pr)') + '"></i></div><div class="sm mut">Available ' + money(c.available) + ' of ' + money(c.limit) + '</div>' : '<div class="sm mut" style="margin-top:6px">No credit limit set</div>') + '<div class="sm" style="margin-top:6px">' + billLine(c) + '</div></button>').join('') + '</div>';
+  x += '<div class="sec">Cash, bank, mobile &amp; wallets</div><div class="grid x">' + (accs.filter(a => a.st !== 'Inactive').map(acCard).join('') || '<div class="empty">No accounts yet</div>') + accs.filter(a => a.st === 'Inactive').map(acCard).join('') + '</div>';
+  if (cc.length) x += '<div class="sec">Credit cards</div><div class="grid x">' + cc.map(c => bcard({ attrs: 'data-a="card" data-id="' + h(c.id) + '"', color: accColor({ name: c.name, type: 'cc' }), icon: 'card', name: h(c.name), amount: money(c.outstanding), amountCls: c.outstanding ? 'neg' : '', label: 'Outstanding',
+    info: (c.limit ? ['<span class="prog"><i style="width:' + c.usedPct + '%;background:' + (c.usedPct > 85 ? 'var(--rd)' : 'var(--c)') + '"></i></span>', ['Available', money(c.available)], ['Limit', money(c.limit)]] : []).concat([['This month', money(c.bill.remaining), c.bill.remaining ? 'neg' : 'pos'], ['Next month', money(c.bill.next)]]),
+    note: [c.limit ? '' : 'No credit limit set', c.bill.due && c.bill.remaining ? 'This month’s bill is due by ' + shortDate(c.bill.due) : ''].filter(Boolean).join(' · ') })).join('') + '</div>';
   const sav = list('dep').map(d => ['dep', d]).concat(list('fdr').map(f => ['fdr', f]));
   if (sav.length) x += '<div class="sec">Deposits &amp; FDR</div><div class="card"><div class="rows">' + sav.map(([c, d]) => { const s = D[c][d.id]; return '<button class="row' + (s.status !== 'Active' ? ' rev' : '') + '" data-a="saving" data-coll="' + c + '" data-id="' + h(d.id) + '">' + ico('safe', 'bl') + '<div class="m"><div class="t">' + h(d.name) + ' <span class="tag">' + (c === 'fdr' ? 'FDR' : 'Deposit') + '</span>' + (s.status !== 'Active' ? ' <span class="tag">' + s.status + '</span>' : '') + '</div><div class="d">' + h([d.bank, d.rate ? d.rate + '%' : '', d.maturity ? 'matures ' + niceDate(d.maturity) : ''].filter(Boolean).join(' · ')) + '</div></div><div class="a">' + money(s.principal) + '</div></button>'; }).join('') + '</div></div>';
   const loans = list('loan');

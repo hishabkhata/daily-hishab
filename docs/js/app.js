@@ -20,7 +20,7 @@ const mi = (icon, cls, text) => ico(icon, cls) + ' ' + text;
 
 acts.plus = () => menu('Add', [[mi('out', 'rd', 'Expense'), () => openEntry({ type: 'expense' })], [mi('in', 'g', 'Income'), () => openEntry({ type: 'income' })], [mi('swap', 'bl', 'Transfer between accounts'), () => openEntry({ type: 'transfer' })], [mi('cash', 'vi', 'Payment, due or loan'), () => openEntry({ type: 'receive_payment' })],
   [mi('cart', 'o', 'Shopping list item'), () => { showPage('shopping'); setTimeout(() => { const e = $('#shopNew'); if (e) e.focus(); }, 80); }]]);
-acts.more = () => menu('All pages', NAV.filter(n => ['dashboard', 'shopping', 'accounts'].indexOf(n[0]) < 0).map(n => [mi(n[1], n[3], n[2]), () => showPage(n[0])]));
+acts.more = () => menu('All pages', NAV.filter(n => ['dashboard', 'shopping', 'entries'].indexOf(n[0]) < 0).map(n => [mi(n[1], n[3], n[2]), () => showPage(n[0])]));
 acts.me = () => showPage('settings');
 acts.syncTap = () => { if (sync.configured() && sync.account()) acts.syncNow(); else showPage('settings'); };
 
