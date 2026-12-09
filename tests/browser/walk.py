@@ -26,9 +26,9 @@ def run(p, width, height, mobile):
     compact = width < 1024                     # below 1024px the app uses the bottom menu, also in a PC window
     def nav(page):
         if compact:
-            if page in ('dashboard', 'shopping', 'accounts'): pg.click('#tabs [data-nav=%s]' % page)
+            if page in ('dashboard', 'shopping', 'entries'): pg.click('#tabs [data-nav=%s]' % page)
             else:
-                name = {'entries':'Entries','income':'Income','expense':'Expense','payments':'Payments','people':'People','investments':'Investments','projects':'Projects','reports':'Reports','tax':'Income Tax','categories':'Categories','settings':'Settings'}[page]
+                name = {'accounts':'Accounts','income':'Income','expense':'Expense','payments':'Payments','people':'People','investments':'Investments','projects':'Projects','reports':'Reports','tax':'Income Tax','categories':'Categories','settings':'Settings'}[page]
                 pg.click('#tabs [data-a=more]'); pg.locator('.menu .btn', has_text=re.compile(r'(^|\s)' + name + '$')).click()
         else: pg.click('#snav [data-nav=%s]' % page)
         pg.wait_for_timeout(120)
@@ -57,15 +57,15 @@ def run(p, width, height, mobile):
     # the header. Phone: a coloured bar. On the Dashboard its left side is the profile picture with a greeting; on every other page the logo and "Daily Hishab"
     if compact:
         ok(pg.is_visible('#top .hme') and pg.inner_text('#hiN') == 'Rahim' and pg.inner_text('#hiAv') == 'R' and 'Good' in pg.inner_text('#hiT') and not pg.is_visible('.hbrand') and not pg.is_visible('#title'), tag + ': on the Dashboard the header shows the profile circle, a greeting and the name')
-        ok(all(pg.is_visible(s) for s in ['#top [data-a=searchOpen]', '#top #sync', '#top .hadd']) and not pg.is_visible('#top .hadd span') and not pg.is_visible('#top #hAv'), tag + ': then search, refresh and +')
-        xs = [pg.locator(s).bounding_box() for s in ['#top .hme', '#top [data-a=searchOpen]', '#top #sync', '#top .hadd']]
-        ok(all(xs[i]['x'] + xs[i]['width'] <= xs[i + 1]['x'] + 0.5 for i in range(3)) and xs[3]['x'] + xs[3]['width'] <= width, tag + ': in that order, nothing overlapping or cut off')
+        ok(all(pg.is_visible(s) for s in ['#top [data-a=searchOpen]', '#top #sync']) and not pg.is_visible('#top .hadd') and not pg.is_visible('#top #hAv'), tag + ': then search and refresh — no + in the header (the round + of the bottom menu adds an entry)')
+        xs = [pg.locator(s).bounding_box() for s in ['#top .hme', '#top [data-a=searchOpen]', '#top #sync']]
+        ok(all(xs[i]['x'] + xs[i]['width'] <= xs[i + 1]['x'] + 0.5 for i in range(2)) and xs[2]['x'] + xs[2]['width'] <= width, tag + ': in that order, nothing overlapping or cut off')
+        ok([b.strip() for b in pg.locator('#tabs button:not(.plus)').all_inner_texts()] == ['Home', 'Shopping', 'Entries', 'More'], tag + ': the bottom menu is Home · Shopping · + · Entries · More')
         pg.click('#top .hme'); ok(pg.text_content('#title') == 'Settings', tag + ': the profile circle opens Settings')
         ok(pg.is_visible('.hbrand img') and pg.inner_text('.hbrand').strip() == 'Daily Hishab' and pg.is_visible('#top #hAv') and pg.inner_text('#hAv') == 'R' and not pg.is_visible('#top .hme'), tag + ': on other pages the header shows the logo, "Daily Hishab" and the profile circle at the right')
-        xs = [pg.locator(s).bounding_box() for s in ['.hbrand', '#top [data-a=searchOpen]', '#top #sync', '#top .hadd', '#top #hAv']]
-        ok(all(xs[i]['x'] + xs[i]['width'] <= xs[i + 1]['x'] + 0.5 for i in range(4)) and xs[4]['x'] + xs[4]['width'] <= width, tag + ': in that order, nothing overlapping or cut off')
+        xs = [pg.locator(s).bounding_box() for s in ['.hbrand', '#top [data-a=searchOpen]', '#top #sync', '#top #hAv']]
+        ok(all(xs[i]['x'] + xs[i]['width'] <= xs[i + 1]['x'] + 0.5 for i in range(3)) and xs[3]['x'] + xs[3]['width'] <= width, tag + ': in that order, nothing overlapping or cut off')
         pg.click('.hbrand'); ok(pg.text_content('#title') == 'Dashboard', tag + ': the logo goes Home')
-        pg.click('#top .hadd'); ok(pg.is_visible('.layer:last-child [data-k=amount]'), tag + ': the header + opens Add Entry'); pg.click('.layer:last-child .xbtn')
     else:
         ok(pg.is_visible('#title') and pg.is_visible('#q') and 'Add Entry' in pg.inner_text('#top .hadd') and not pg.is_visible('.hbrand') and not pg.is_visible('#hAv'), tag + ': header shows the page title, the search box and "+ Add Entry" (old style)')
 
@@ -96,9 +96,10 @@ def run(p, width, height, mobile):
 
     # --- the Dashboard keeps balances hidden until asked for; the account on its card can be changed
     nav('entries'); nav('dashboard')
-    ok(pg.get_attribute('#main .bal', 'data-on') == '0' and pg.inner_text('.hero .v') == 'Tap for balance' and '৳' not in pg.inner_text('.hero .v2') and '৳' not in pg.inner_text('.k:has(.l:text-is("Cash")) .v'), tag + ': back on the Dashboard, Available Balance, Net Worth and the balance boxes are hidden again')
+    ok(pg.get_attribute('#main .bal', 'data-on') == '0' and pg.inner_text('.hero .v') == 'Tap for balance' and '৳' not in pg.inner_text('.hero .v2') and pg.locator('.k:has(.l:text-is("Cash"))').count() == 0 and pg.locator('.k:has(.l:text-is("Payable (দেনা)"))').count() == 0 and pg.is_visible('.sec:has-text("Balances") [data-a=balToggle]'), tag + ': back on the Dashboard, Available Balance and Net Worth are hidden again and the Balances boxes are not there at all (only the heading with Show)')
     pg.click('#main .bal'); ok(num(pg.inner_text('.hero .v')) == 42780 + 5000 and num(pg.inner_text('.hero .v2')) > 0 and num(pg.inner_text('.k:has(.l:text-is("Cash")) .v')) == 42780, tag + ': "Tap for balance" shows them (Available Balance ৳47,780)')
-    pg.click('#main .bal'); ok(pg.inner_text('.hero .v') == 'Tap for balance', tag + ': a second tap hides them')
+    pg.click('#main .bal'); ok(pg.inner_text('.hero .v') == 'Tap for balance' and pg.locator('.k:has(.l:text-is("Cash"))').count() == 0, tag + ': a second tap hides them')
+    pg.click('.sec [data-a=balToggle]'); ok(pg.is_visible('.k:has(.l:text-is("Cash"))') and pg.get_attribute('#main .bal', 'data-on') == '1', tag + ': "Show" beside Balances brings the section (and the balance) back'); pg.click('.sec [data-a=balToggle]')
     pg.click('[data-a=dashAcc]'); pg.wait_for_timeout(80); ok('৳' not in pg.inner_text('.layer.bs:last-child .cl'), tag + ': the account list does not show balances while they are hidden'); choose('bKash'); pg.click('#main .bal')
     ok('bKash' in pg.inner_text('.acsel') and num(pg.inner_text('.hero .v')) == 5000, tag + ': the card can show one account: bKash ৳5,000')
     pg.reload(); pg.wait_for_selector('#app:not([hidden])'); ok('bKash' in pg.inner_text('.acsel') and pg.inner_text('.hero .v') == 'Tap for balance', tag + ': the chosen account is remembered; after reopening the balance is hidden')
@@ -247,6 +248,14 @@ def run(p, width, height, mobile):
     nav('accounts'); pg.click('[data-a=card]'); txt = pg.inner_text('.layer:last-child .sh-b'); ok('emi plans' in txt.lower() and 'TV' in txt and 'Fridge' in txt, tag + ': the imported card shows its EMI plans'); shot('16-card-emi'); pg.click('.layer:last-child .xbtn')
     nav('entries'); pg.click('.chip[data-p=all]'); n0 = pg.locator('#main .row').count(); pg.click('[data-a=showMore]'); pg.wait_for_timeout(100)
     ok(n0 == 50 and pg.locator('#main .row').count() > 50 and pg.locator('#layers .layer').count() == 0, tag + ': "Show more" lists the rest of a long list (it used to open the page menu instead)')
+    # cards: an account is name (on its colour) | amount; investments, projects and credit cards have the name on a coloured strip; notes are under the card, not in it
+    nav('accounts'); a = pg.locator('.card.ac:has-text("bKash")'); an = a.locator('.an').bounding_box(); aa = a.locator('.aa b').bounding_box()
+    ok(an['x'] + an['width'] <= aa['x'] + 0.5 and 'rgb(255, 255, 255)' not in a.locator('.an').evaluate('e => getComputedStyle(e).backgroundColor') and '৳' in a.locator('.aa').inner_text(), tag + ': an account card has the name at the left on a light colour and the amount at the right')
+    ok(pg.locator('.card.ac .kn').count() == 0 and '≈' in pg.locator('.kw:has(.card.ac:has-text("Payoneer")) > .kn').inner_text() and pg.locator('.card.bc[data-a=card] .bh').inner_text().strip() == 'City Visa', tag + ': the ৳ value of a foreign balance is a note under its card; the credit card has its name on a strip')
+    nav('investments'); c = pg.locator('.card.bc').first; bl = c.locator('.bl').bounding_box(); br = c.locator('.br').bounding_box(); bh = c.locator('.bh').bounding_box()
+    ok(bh['y'] + bh['height'] <= bl['y'] + 0.5 and bl['x'] + bl['width'] <= br['x'] + 0.5 and 'Capital' in c.locator('.bl').inner_text() and 'ROI' in c.locator('.br').inner_text() and 'valuation' in pg.locator('.kw:has(.card.bc) > .kn').first.inner_text(), tag + ': an investment card: name on a coloured strip, amount at the left, details at the right, the note under the card'); noscroll('Investments')
+    nav('projects'); ok(pg.locator('.card.bc .bh').count() >= 1 and 'Profit' in pg.locator('.card.bc .bl').first.inner_text(), tag + ': project cards are laid out the same way'); noscroll('Projects')
+    nav('dashboard'); pg.click('.chip[data-p=all]'); ok(pg.locator('.k .s, .k .kn').count() == 0 and 'project profit' in pg.locator('.kw:has(.l:text-is("Income")) > .kn').inner_text(), tag + ': the note of the Income box is under the box, not inside it')
     nav('shopping'); ok(pg.locator('.si').count() == 2, tag + ': the imported shopping list has its 2 open items'); nav('projects'); ok('64,000' in pg.inner_text('#main'), tag + ': project Interior shows its profit of ৳64,000'); shot('17-projects')
     nav('tax'); txt = pg.inner_text('#main'); ok('look' in txt and 'no project' in txt, tag + ': Income Tax warns about a project-looking cost that has no project')
     before = pg.inner_text('#main .hint >> nth=0'); left = pg.locator('[data-a=taxAssign]').count(); pg.click('[data-a=taxAssign]'); pg.wait_for_timeout(150)
@@ -310,7 +319,7 @@ def offline(p):
     ok(pg.text_content('#title') == 'Dashboard', 'no internet: the app still opens, straight to the Dashboard')
     pg.click('#tabs .plus'); pg.click('.menu .btn:has-text("Income")'); pg.fill('.layer:last-child [data-k=amount]', '777'); pg.click('.layer:last-child [data-pk=acc] .dd'); pg.click('.layer:last-child [data-pk=acc] .it:has-text("Cash")'); pg.click('.layer:last-child [data-go]'); pg.wait_for_timeout(200)
     pg.reload(); pg.wait_for_selector('#app:not([hidden])'); pg.click('#main .bal'); ok(num(pg.inner_text('.k:has(.l:text-is("Cash")) .v')) == 777, 'no internet: an entry is saved on the device and is there after reopening')
-    for page in ['shopping', 'accounts']: pg.click('#tabs [data-nav=%s]' % page)
+    for page in ['shopping', 'entries']: pg.click('#tabs [data-nav=%s]' % page)
     pg.click('#tabs [data-a=more]'); pg.click('.menu .btn:has-text("Income Tax")'); ok(pg.text_content('#title') == 'Income Tax', 'no internet: every page still opens')
     b.close()
 with sync_playwright() as p:

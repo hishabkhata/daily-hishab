@@ -134,7 +134,7 @@ with sync_playwright() as p:
     ok(json.loads(books()[0]['content'])['format'] == 'daily-hishab-book', 'the file is a complete copy of the book')
     ok(A.is_visible('#adz') and 'banner' in A.inner_text('#adz'), 'Free plan: a banner strip at the bottom of the Dashboard'); shot(A, 'g03-free-dashboard')
     box = A.locator('#adz').bounding_box(); tabs = A.locator('#tabs').bounding_box(); ok(abs(box['y'] + box['height'] - tabs['y']) < 2, 'the strip sits directly above the bottom menu (nothing is covered)')
-    A.click('#tabs [data-nav=accounts]'); ok('native' in A.inner_text('#adz').lower(), 'on other pages the strip is a native ad'); A.click('#tabs [data-nav=dashboard]')
+    A.click('#tabs [data-nav=entries]'); ok('native' in A.inner_text('#adz').lower(), 'on other pages the strip is a native ad'); A.click('#tabs [data-nav=dashboard]')
     add_expense(A, 500, 'Bazar'); A.wait_for_selector('#adFull:not([hidden])', timeout=3000); ok(True, 'after an entry is saved, a full-screen ad appears a moment later')
     A.wait_for_selector('#adFullX:not([disabled])', timeout=5000); A.click('#adFullX')
     add_expense(A, 100, 'Tea'); A.wait_for_timeout(1500); ok(A.is_hidden('#adFull'), 'no second full-screen ad within 3 minutes (Google Play rule)')
