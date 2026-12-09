@@ -2,6 +2,22 @@
 
 A new Daily Hishab, written from scratch and numbered **version 1.0**. Below, "the old app" means v3.22. Same accounting, same look, far fewer parts.
 
+## Build 5 — new look (December 2026)
+
+Nothing in the accounting changed; every figure is worked out as before. What changed is how the app looks and a few things on the screen.
+
+- **Dashboard laid out like a banking app.** On a phone the top bar is coloured and, on the Dashboard, shows the profile picture with a greeting. Under it: the account card, a grid of eight shortcuts (Expense, Income, Transfer, Payment, Pay Bill, Shopping, Reports, All pages), then Income & expense for the chosen period, the balance boxes and the recent entries.
+- **Balances are hidden until asked for.** Available Balance, Net Worth and the balance boxes (Cash, Bank & Mobile, wallets, deposits, investments, receivable, payable, card due) show dots until the user taps **Tap for balance** (or *Show*). They are hidden again when the user taps once more, leaves the Dashboard, puts the app in the background, or locks or reopens it. Income, Expense and the recent entries of the period are not hidden.
+- **Account on the card.** *Change* on the account card lets the user pick which account the card shows — all accounts together (Available Balance) or one account. The choice is remembered on the device.
+- **Profile picture.** *Settings → You → Add photo.* The picture is cut square, made small (192 px, about 10 KB) and saved in the user's record, so it follows the user to their other devices. It shows in the header, the sidebar, the Dashboard, Users & staff and on the PIN screen. Without a picture the initial is shown, as before.
+- **Category and Sub-Category: search, or add what you typed — everywhere.** The entry form, the Fee category (entry form and Shopping checkout), each Shopping List item and the Categories page. Typing a name that is not in the list offers *+ Add Category “name”*, which saves it and chooses it at once.
+- **Shopping List: a note on every item** (brand, size, which shop…). The note is shown in the checkout summary and in Shopping history, and is kept in the Notes of the expense entry.
+- **Colour** (*Settings → Appearance*): Green (as before), Sky blue, Purple or Teal. Kept on the device.
+- Line icons in place of emoji in the menus and lists; the + menu, “All pages” and the pick lists open from the bottom on a phone.
+- **Fixed:** *Show more* under a long list (more than 50 rows) opened the page menu instead of showing the rest.
+
+`config.js` is not changed in this build — keep your own filled-in copy. `sw.js` is already at `BUILD = 5`. One new file: `docs/js/theme.js`.
+
 **The book now lives on the device.** It opens and saves at once, and works with no internet. One copy is kept as a file in the user's own Google Drive, which is how their other devices and their staff see the same book. The app's files are hosted on GitHub Pages.
 
 | | Old app (v3.22) | Daily Hishab 1.0 |
@@ -113,7 +129,7 @@ Run from this folder: `npm test`, then `npm run serve` in one window and `npm ru
 | `tests/actions.test.mjs` | 7 passed | The same entries typed into the new app end at the old app's balances. The card bill against a case worked by hand (this month, next month, after paying, after overpaying, on the next statement day). The Expense tick box. |
 | `tests/core.test.mjs` | 12 passed | Two devices entering at the same time, a conflicting edit, a deletion, restore from a backup, roles, the Excel import, tax, EMI maths. |
 | `tests/registry.test.mjs` | 6 passed | The Registry inside an imitation of Apps Script: sign-in exchange, keys, the Pro stamp for staff, and that a row written by the v3 registry is Pro in the new app. |
-| `tests/browser/walk.py` | 343 passed | Real Chrome at phone size, a full PC window and a half-width window: set-up, the entry form, credit purchase, $ wallet, card bill and payment, the Expense tick box, payments counted as expenses (and a বাকি paid later not counted twice), fee as amount or percent, projects kept out of Income / Expense with their net profit counted as income, shopping and checkout, people, edit and reverse, reports, tax, staff PIN and roles, backup file, importing the old book (net worth equals the old app's), Back button, no sideways scroll on any page, no console errors, and the app with no internet. |
+| `tests/browser/walk.py` | 434 passed | Real Chrome at phone size, a full PC window and a half-width window: set-up, the new header and Dashboard (balances hidden until “Tap for balance”, the account on the card, the shortcuts), profile picture, colour, category boxes that search and add, a note on a shopping item, the entry form, credit purchase, $ wallet, card bill and payment, the Expense tick box, payments counted as expenses (and a বাকি paid later not counted twice), fee as amount or percent, projects kept out of Income / Expense with their net profit counted as income, shopping and checkout, people, edit and reverse, reports, tax, staff PIN and roles, backup file, importing the old book (net worth equals the old app's), Back button, no sideways scroll on any page, no console errors, and the app with no internet. |
 | `tests/browser/google.py` | 50 passed | Real Chrome against a **pretend Google**: sign-in, the book saved as one Drive file, Free-plan ads in each placement, upgrade with a key, backups and restore, a second device, entries from two devices at once, the hourly sign-in renewal, inviting staff, staff joining and following the owner's plan, removing staff, logout, Free only inside the Android app. |
 
 ### Before you sell — not verified here
