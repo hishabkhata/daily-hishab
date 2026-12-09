@@ -2,7 +2,7 @@
 
 A new Daily Hishab, written from scratch and numbered **version 1.0**. Below, "the old app" means v3.22. Same accounting, same look, far fewer parts.
 
-## Builds 5 and 6 — new look (December 2026)
+## Builds 5 to 7 — new look (December 2026)
 
 Nothing in the accounting changed; every figure is worked out as before. What changed is how the app looks and a few things on the screen.
 
@@ -12,14 +12,19 @@ Nothing in the accounting changed; every figure is worked out as before. What ch
 - **Profile picture.** *Settings → You → Add photo.* The picture is cut square, made small (192 px, about 10 KB) and saved in the user's record, so it follows the user to their other devices. It shows in the header, the sidebar, the Dashboard, Users & staff and on the PIN screen. Without a picture the initial is shown, as before.
 - **Category and Sub-Category: search, or add what you typed — everywhere.** The entry form, the Fee category (entry form and Shopping checkout), each Shopping List item and the Categories page. Typing a name that is not in the list offers *+ Add Category “name”*, which saves it and chooses it at once.
 - **Shopping List: a note on every item** (brand, size, which shop…). The note is shown in the checkout summary and in Shopping history, and is kept in the Notes of the expense entry.
-- **Colour** (*Settings → Appearance*): Green (as before), Sky blue, Purple or Teal. Kept on the device.
+- **Colour** (*Settings → Appearance*, closed until *Change* is tapped): eight single colours, five gradients (two or three colours across the top) and five colour sets (one colour for the top, one for buttons, one for the round +). Green is as before. Kept on the device. The list is in `docs/js/theme.js`; add a line there to add a theme.
 - Line icons in place of emoji in the menus and lists; the + menu, “All pages” and the pick lists open from the bottom on a phone.
 - **Cards.** An account card is in two parts: the name at the left on a light tint of the account's own colour (close to the brand's for known names such as bKash, Nagad, Rocket and the larger banks and wallets; otherwise a colour from a fixed set), the amount at the right. Investment, project and credit-card cards have the name on a coloured strip at the top, the amount at the left under it and the details at the right. A note is written under its card, not inside it — this goes for the figure boxes too (for example “incl. project profit…” under Income).
-- **Balances on the Dashboard** is a section that is there or not: while balances are hidden only its heading with *Show* remains.
+- **Balances on the Dashboard** is a lightly coloured card: while balances are hidden it is only its heading with *Show*; shown, the boxes are inside it.
+- **The coloured top of the Dashboard** (phone) ends just under *Tap for balance*; the rest of the account card hangs below it.
+- **Entries** are in two parts: at the left what it was, with the category and the account under it; at the right, in its own panel, the amount and the date (green for money in, red for money out). Labels such as *Reversed*, *বাকি* or the project are on a line of their own, only when there is one.
+- **Accounts and Investments**: the row of buttons at the top is one line of small icons.
+- **Projects** has the period chips (it starts on *All*); the figures and each project's own page follow the chosen period.
+- **Income Tax → Tax report — step by step.** A report that follows the return for a natural person (IT-11GA2023) in eight steps: basic information; income by head (serials 1–11, with the Schedule 4 summary for business income); investment for rebate (Schedule 5); tax computation (serials 12–19); tax already paid (20–26); expenses of the year (IT-10BB2023); assets and liabilities at the end of the income year, with the check that net wealth adds up (IT-10B2023); and a list of what to do before submitting. Each income source is put under a head by its name and can be moved to another; a figure the app does not have is marked *fill in*. *Print / PDF* prints it; *Download* saves it as one `.html` file that opens in any browser. The figures are the same ones the Income Tax page shows (`taxCalc` in `docs/js/taxreport.js` serves both). It is an estimate, not tax advice.
 - **Phone:** the header has no + (the round + of the bottom menu adds an entry). The bottom menu is Home · Shopping · + · Entries · More; Accounts is under More.
 - **Fixed:** *Show more* under a long list (more than 50 rows) opened the page menu instead of showing the rest.
 
-`config.js` is not changed in this build — keep your own filled-in copy. `sw.js` is already at `BUILD = 6`. One new file: `docs/js/theme.js`.
+`config.js` is not changed in this build — keep your own filled-in copy. `sw.js` is already at `BUILD = 7`. Two new files: `docs/js/theme.js` and `docs/js/taxreport.js`.
 
 **The book now lives on the device.** It opens and saves at once, and works with no internet. One copy is kept as a file in the user's own Google Drive, which is how their other devices and their staff see the same book. The app's files are hosted on GitHub Pages.
 
@@ -132,7 +137,7 @@ Run from this folder: `npm test`, then `npm run serve` in one window and `npm ru
 | `tests/actions.test.mjs` | 7 passed | The same entries typed into the new app end at the old app's balances. The card bill against a case worked by hand (this month, next month, after paying, after overpaying, on the next statement day). The Expense tick box. |
 | `tests/core.test.mjs` | 12 passed | Two devices entering at the same time, a conflicting edit, a deletion, restore from a backup, roles, the Excel import, tax, EMI maths. |
 | `tests/registry.test.mjs` | 6 passed | The Registry inside an imitation of Apps Script: sign-in exchange, keys, the Pro stamp for staff, and that a row written by the v3 registry is Pro in the new app. |
-| `tests/browser/walk.py` | 458 passed | Real Chrome at phone size, a full PC window and a half-width window: set-up, the new header and Dashboard (balances hidden until “Tap for balance”, the account on the card, the shortcuts), profile picture, colour, category boxes that search and add, a note on a shopping item, the entry form, credit purchase, $ wallet, card bill and payment, the Expense tick box, payments counted as expenses (and a বাকি paid later not counted twice), fee as amount or percent, projects kept out of Income / Expense with their net profit counted as income, shopping and checkout, people, edit and reverse, reports, tax, staff PIN and roles, backup file, importing the old book (net worth equals the old app's), Back button, no sideways scroll on any page, no console errors, and the app with no internet. |
+| `tests/browser/walk.py` | 514 passed | Real Chrome at phone size, a full PC window and a half-width window: set-up, the new header and Dashboard (balances hidden until “Tap for balance”, the account on the card, the shortcuts), profile picture, colour, category boxes that search and add, a note on a shopping item, the entry form, credit purchase, $ wallet, card bill and payment, the Expense tick box, payments counted as expenses (and a বাকি paid later not counted twice), fee as amount or percent, projects kept out of Income / Expense with their net profit counted as income, shopping and checkout, people, edit and reverse, reports, tax, staff PIN and roles, backup file, importing the old book (net worth equals the old app's), Back button, no sideways scroll on any page, no console errors, and the app with no internet. |
 | `tests/browser/google.py` | 50 passed | Real Chrome against a **pretend Google**: sign-in, the book saved as one Drive file, Free-plan ads in each placement, upgrade with a key, backups and restore, a second device, entries from two devices at once, the hourly sign-in renewal, inviting staff, staff joining and following the owner's plan, removing staff, logout, Free only inside the Android app. |
 
 ### Before you sell — not verified here
