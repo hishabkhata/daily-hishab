@@ -13,6 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script src="js/theme.js"></script>
 <link rel="stylesheet" href="css/app.css">
 <link rel="modulepreload" href="js/app.js"><link rel="modulepreload" href="js/store.js"><link rel="modulepreload" href="js/ledger.js"><link rel="modulepreload" href="js/ui.js"><link rel="modulepreload" href="js/pages.js">
 </head>
@@ -26,6 +27,7 @@
     <button class="me" data-a="me"><span class="av" id="meAv"></span><span><b id="meName"></b><br><span class="sm mut" id="meRole"></span></span></button>
   </aside>
   <header id="top">
+    <button class="hme only-m" data-a="me" aria-label="Your profile"><span class="av" id="hiAv"></span><span><small id="hiT"></small><b id="hiN"></b></span></button>
     <button class="hbrand only-m" data-a="nav" data-nav="dashboard" aria-label="Daily Hishab — Home"><img src="icons/icon-192.png" alt="">Daily Hishab</button>
     <h1 id="title" class="only-d">Dashboard</h1>
     <div class="srch only-d"><input id="q" type="search" placeholder="Search..." data-i="search" autocomplete="off" aria-label="Search"><button class="x" data-a="searchClose" aria-label="Close search">×</button><div id="sres" hidden></div></div>
@@ -37,11 +39,11 @@
   </header>
   <main id="main"></main>
   <nav id="tabs">
-    <button data-a="nav" data-nav="dashboard"><i>🏠</i>Home</button>
-    <button data-a="nav" data-nav="shopping"><i>🛒</i>Shopping</button>
-    <button class="plus" data-a="plus" aria-label="Add">+</button>
-    <button data-a="nav" data-nav="accounts"><i>🏦</i>Accounts</button>
-    <button data-a="more"><i>☰</i>More</button>
+    <button data-a="nav" data-nav="dashboard"><i data-ic="home"></i>Home</button>
+    <button data-a="nav" data-nav="shopping"><i data-ic="cart"></i>Shopping</button>
+    <button class="plus" data-a="plus" aria-label="Add"><i data-ic="plus" data-size="28"></i></button>
+    <button data-a="nav" data-nav="accounts"><i data-ic="bank"></i>Accounts</button>
+    <button data-a="more"><i data-ic="grid"></i>More</button>
   </nav>
 </div>
 <div id="layers"></div>

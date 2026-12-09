@@ -3,7 +3,7 @@ import { openStore, on, list, getD } from './store.js';
 import * as sync from './sync.js';
 import * as Acc from './account.js';
 import * as ads from './ads.js';
-import { $, h, acts, inputs, render, showPage, setOnShow, menu, toast, view, layersOpen } from './ui.js';
+import { $, $$, h, acts, inputs, render, showPage, setOnShow, menu, toast, view, layersOpen, ic, ico, paintMe } from './ui.js';
 import { route } from './gate.js';
 import { openEntry } from './form.js';
 import { txRow, nm } from './pages.js';
@@ -11,13 +11,16 @@ import './pages2.js';
 import { syncText } from './settings.js';
 import { lc, money } from './util.js';
 
-const NAV = [['dashboard', '🏠', 'Dashboard'], ['entries', '📒', 'Entries'], ['income', '💰', 'Income'], ['expense', '💸', 'Expense'], ['payments', '🤝', 'Payments'], ['accounts', '🏦', 'Accounts'], ['people', '👥', 'People'], ['shopping', '🛒', 'Shopping List'],
-  ['investments', '📈', 'Investments'], ['projects', '📁', 'Projects'], ['reports', '📊', 'Reports'], ['tax', '🧾', 'Income Tax'], ['categories', '🏷️', 'Categories'], ['settings', '⚙️', 'Settings']];
-$('#snav').innerHTML = NAV.map(n => '<button class="ni" data-a="nav" data-nav="' + n[0] + '"><i>' + n[1] + '</i>' + n[2] + '</button>').join('');
+// page, icon, name, icon colour (in menus)
+const NAV = [['dashboard', 'home', 'Dashboard', ''], ['entries', 'book', 'Entries', 'bl'], ['income', 'in', 'Income', 'g'], ['expense', 'out', 'Expense', 'rd'], ['payments', 'cash', 'Payments', 'vi'], ['accounts', 'bank', 'Accounts', ''], ['people', 'users', 'People', 'o'], ['shopping', 'cart', 'Shopping List', 'bl'],
+  ['investments', 'trend', 'Investments', 'g'], ['projects', 'folder', 'Projects', 'o'], ['reports', 'chart', 'Reports', 'vi'], ['tax', 'tax', 'Income Tax', 'rd'], ['categories', 'tag', 'Categories', 'bl'], ['settings', 'sliders', 'Settings', 'n']];
+$('#snav').innerHTML = NAV.map(n => '<button class="ni" data-a="nav" data-nav="' + n[0] + '"><i>' + ic(n[1], 19) + '</i>' + n[2] + '</button>').join('');
+$$('[data-ic]').forEach(el => { el.innerHTML = ic(el.dataset.ic, +el.dataset.size || 22, el.dataset.size ? 2.4 : 1.9); });
+const mi = (icon, cls, text) => ico(icon, cls) + ' ' + text;
 
-acts.plus = () => menu('Add', [['💸 Expense', () => openEntry({ type: 'expense' })], ['💰 Income', () => openEntry({ type: 'income' })], ['🔁 Transfer between accounts', () => openEntry({ type: 'transfer' })], ['🤝 Payment, due or loan', () => openEntry({ type: 'receive_payment' })],
-  ['🛒 Shopping list item', () => { showPage('shopping'); setTimeout(() => { const e = $('#shopNew'); if (e) e.focus(); }, 80); }]]);
-acts.more = () => menu('All pages', NAV.filter(n => ['dashboard', 'shopping', 'accounts'].indexOf(n[0]) < 0).map(n => [n[1] + ' ' + n[2], () => showPage(n[0])]));
+acts.plus = () => menu('Add', [[mi('out', 'rd', 'Expense'), () => openEntry({ type: 'expense' })], [mi('in', 'g', 'Income'), () => openEntry({ type: 'income' })], [mi('swap', 'bl', 'Transfer between accounts'), () => openEntry({ type: 'transfer' })], [mi('cash', 'vi', 'Payment, due or loan'), () => openEntry({ type: 'receive_payment' })],
+  [mi('cart', 'o', 'Shopping list item'), () => { showPage('shopping'); setTimeout(() => { const e = $('#shopNew'); if (e) e.focus(); }, 80); }]]);
+acts.more = () => menu('All pages', NAV.filter(n => ['dashboard', 'shopping', 'accounts'].indexOf(n[0]) < 0).map(n => [mi(n[1], n[3], n[2]), () => showPage(n[0])]));
 acts.me = () => showPage('settings');
 acts.syncTap = () => { if (sync.configured() && sync.account()) acts.syncNow(); else showPage('settings'); };
 
@@ -29,8 +32,8 @@ inputs.search = el => {
   const q = lc(el.value), box = $('#sres'); if (q.length < 2) { box.hidden = true; return; }
   const tx = getD().live.filter(t => lc([t.desc, nm('cat', t.cat), nm('ppl', t.person), nm('acc', t.acc), t.ref, t.note, nm('prj', t.prj), Math.abs(t.amt)].join(' ')).indexOf(q) >= 0).slice(0, 25);
   const ppl = list('ppl').filter(p => lc(p.name).indexOf(q) >= 0).slice(0, 5), acc = list('acc').filter(a => lc(a.name).indexOf(q) >= 0).slice(0, 5);
-  box.innerHTML = '<div class="rows" style="padding:4px 10px">' + ppl.map(p => '<button class="row" data-a="party" data-id="' + h(p.id) + '"><div class="ico">👤</div><div class="m"><div class="t">' + h(p.name) + '</div><div class="d">Person</div></div></button>').join('') +
-    acc.map(a => '<button class="row" data-a="' + (a.type === 'cc' ? 'card' : 'acc') + '" data-id="' + h(a.id) + '"><div class="ico">🏦</div><div class="m"><div class="t">' + h(a.name) + '</div><div class="d">Account</div></div><div class="a">' + money(getD().acc[a.id]) + '</div></button>').join('') + tx.map(t => txRow(t)).join('') + (tx.length || ppl.length || acc.length ? '' : '<div class="empty">Nothing found</div>') + '</div>';
+  box.innerHTML = '<div class="rows" style="padding:4px 10px">' + ppl.map(p => '<button class="row" data-a="party" data-id="' + h(p.id) + '">' + ico('user', 'o') + '<div class="m"><div class="t">' + h(p.name) + '</div><div class="d">Person</div></div></button>').join('') +
+    acc.map(a => '<button class="row" data-a="' + (a.type === 'cc' ? 'card' : 'acc') + '" data-id="' + h(a.id) + '">' + ico(a.type === 'cc' ? 'card' : 'bank') + '<div class="m"><div class="t">' + h(a.name) + '</div><div class="d">Account</div></div><div class="a">' + money(getD().acc[a.id]) + '</div></button>').join('') + tx.map(t => txRow(t)).join('') + (tx.length || ppl.length || acc.length ? '' : '<div class="empty">Nothing found</div>') + '</div>';
   box.hidden = false;
 };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sres').hidden) closeSearch(); });
@@ -49,7 +52,7 @@ async function boot() {
   on(() => {                                     // any change to the book: redraw; if this user's access or PIN changed on another device, lock
     if ($('#app').hidden) return;
     if (!Acc.sessionUser()) { route(); return; }
-    render(); if (wasIn !== (Acc.plan() === 'pro')) { wasIn = Acc.plan() === 'pro'; ads.zone(view.page); }
+    paintMe(Acc.me()); render(); if (wasIn !== (Acc.plan() === 'pro')) { wasIn = Acc.plan() === 'pro'; ads.zone(view.page); }
   });
   // the same book open in two tabs or windows of one device: when one changes it, the other reloads it from the device
   if ('BroadcastChannel' in window) { const bc = new BroadcastChannel('daily-hishab'); let t = 0;

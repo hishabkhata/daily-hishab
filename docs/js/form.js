@@ -25,7 +25,15 @@ export const catOpts = type => list('cat').filter(c => c.type === type && !c.par
 export const subOpts = (type, catId) => list('cat').filter(c => c.type === type && c.parent && (!catId || c.parent === catId)).map(c => ({ id: c.id, label: c.name, sub: catId ? '' : (get('cat', c.parent) || {}).name }));
 export const prjOpts = () => list('prj').map(p => ({ id: p.id, label: p.name, sub: p.st === 'Completed' ? 'completed' : '' }));
 const invOpts = () => list('inv').filter(v => v.st !== 'Closed').map(v => ({ id: v.id, label: v.name }));
-const feeCatOpts = () => catOpts('expense').map(c => [c.id, c.label]);
+// Category and Sub-Category boxes are the same everywhere: type to search; a name that is not in the list can be added on
+// the spot ("+ Add Category “…”" saves it at once; with nothing typed, the full form opens).
+export function quickCat(type, parent, text, done) {
+  if (parent === null) { toast('Choose the Category first', true); return; }
+  if (!String(text || '').trim()) { categoryForm(type, parent, '', done); return; }
+  const r = A.addCategory({ name: text, type, parent: parent || '' }); if (r.error) { toast(r.error, true); return; }
+  toast((parent ? 'Sub-Category' : 'Category') + ' “' + String(text).trim() + '” added ✓'); done(r.id);
+}
+export const catAdd = type => ({ label: '+ Add Category', fn: (x, v, done) => quickCat(typeof type === 'function' ? type() : type, '', x, done) });
 const defaultFeeCat = () => { const c = list('cat').find(x => x.type === 'expense' && !x.parent && x.name === A.FEE_CAT); return c ? c.id : ''; };
 const fail = r => (r && r.error) || '';
 
@@ -132,9 +140,9 @@ export function openEntry(pre = {}) {
       { k: 'srate', label: 'Rate % a year', type: 'num', half: true, show: () => ['new_deposit', 'new_fdr', 'loan_given', 'loan_received'].indexOf(t()) >= 0 },
       { k: 'maturity', label: 'Maturity date', type: 'date', half: true, show: () => t() === 'new_deposit' || t() === 'new_fdr' },
       { k: 'due', label: 'Due date', type: 'date', half: true, show: () => t() === 'loan_given' || t() === 'loan_received' },
-      { k: 'cat', label: 'Category', type: 'pick', half: true, show: () => !isTr() && !isSp() && !shIn(), opts: () => catOpts(catType()), add: { label: '+ Add Category', fn: (x, vv, done) => categoryForm(catType(), '', x, done) } },
+      { k: 'cat', label: 'Category', type: 'pick', half: true, show: () => !isTr() && !isSp() && !shIn(), opts: () => catOpts(catType()), add: catAdd(catType) },
       { k: 'sub', label: 'Sub-Category', type: 'pick', half: true, none: '— None —', show: () => !isTr() && !isSp() && !shIn(), opts: () => subOpts(catType(), v.cat),
-        add: { label: '+ Add Sub-Category', fn: (x, vv, done) => { if (!v.cat) { toast('Choose the Category first', true); return; } categoryForm(catType(), v.cat, x, done); } } },
+        add: { label: '+ Add Sub-Category', fn: (x, vv, done) => quickCat(catType(), v.cat || null, x, done) } },
       { k: 'inv', label: 'Investment', type: 'pick', show: shIn, req: shIn, opts: invOpts, add: { label: '+ Add investment', fn: (x, vv, done) => investmentForm(x, done) } },
       { k: 'person', type: 'pick', none: '— None —', show: () => PERSON_TYPES.indexOf(t()) >= 0, opts: personOpts, add: { label: '+ Add person', fn: (x, vv, done) => personForm(x, done) },
         label: () => (shIn() ? 'Partner / Person (optional)' : 'Person / Organization' + (isBaki() || PERSON_REQ.indexOf(t()) >= 0 ? '' : ' (optional)')), req: () => isBaki() || PERSON_REQ.indexOf(t()) >= 0 },
@@ -145,7 +153,7 @@ export function openEntry(pre = {}) {
       { k: 'fee', type: 'num', half: true, label: () => (v.feeType === 'pct' ? 'Fee (%)' : 'Fee (' + feeSym() + ')'), show: () => v.feeOn && A.feeAllowed(t()),
         hint: () => { const f = feeAmt(); if (!f) return v.feeType === 'pct' && num(v.fee) && !feeBase() ? 'Enter the amount first' : ''; const pre = v.feeType === 'pct' ? 'Fee = <b>' + units(f, feeSym()) + '</b>' : ''; if (isTr()) return pre;
           const r = !bdtOnly() && v.cur !== 'BDT' ? num(v.rate) : 1, a = (isBaki() ? num(v.paid) : num(v.amount)) * r, isIn = ['income', 'receive_payment', 'profit_received', 'capital_withdrawal'].indexOf(t()) >= 0; return (pre ? pre + ' · ' : '') + (isIn ? 'Net received: ' : 'Total out: ') + '<b>' + money(isIn ? a - f * r : a + f * r) + '</b>'; } },
-      { k: 'feeCat', type: 'select', label: 'Fee category', show: () => v.feeOn && A.feeAllowed(t()), opts: feeCatOpts },
+      { k: 'feeCat', type: 'pick', label: 'Fee category', show: () => v.feeOn && A.feeAllowed(t()), opts: () => catOpts('expense'), add: catAdd('expense') },
       { k: 'desc', label: 'Description', ph: 'What was it for?' },
       { k: 'ref', label: 'Reference (optional)', half: true }, { k: 'note', label: 'Notes (optional)', half: true }],
     onChange: (vv, F, k) => {

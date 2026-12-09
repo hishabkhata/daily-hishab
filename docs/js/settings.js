@@ -4,7 +4,7 @@ import * as A from './actions.js';
 import * as Acc from './account.js';
 import * as sync from './sync.js';
 import * as ads from './ads.js';
-import { pages, acts, inputs, h, sheet, ask, form, toast, render, kv, menu, $ } from './ui.js';
+import { pages, acts, inputs, h, sheet, ask, form, toast, render, kv, menu, $, ic, avatar } from './ui.js';
 import { currencies, typeLabel, isLive } from './ledger.js';
 import { readXlsx, convertV3 } from './importer.js';
 import { num, today, niceDate, parseAmount, byDateDesc } from './util.js';
@@ -17,7 +17,9 @@ export const syncText = () => ({ off: 'On this device only', signin: 'Sign in ne
 
 pages.settings = { title: 'Settings', render() {
   const u = Acc.me() || {}, a = sync.account(), admin = A.isAdmin(), owner = Acc.isOwnerDevice(), pl = Acc.plan(), conf = sync.configured();
-  let x = card('You', '<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px"><div class="av">' + h((u.name || '?').charAt(0).toUpperCase()) + '</div><div><b>' + h(u.name || '') + '</b><div class="sm mut">' + h(u.role === 'Admin' ? (u.owner ? 'Owner · Admin' : 'Admin') : 'Staff · Accountant') + (a ? ' · ' + h(a.email) : '') + '</div></div></div><div class="bar" style="margin:0"><button class="btn" data-a="setName">Change name</button><button class="btn" data-a="setPin">Change PIN</button><button class="btn" data-a="lockNow">Lock now</button></div>');
+  let x = card('You', '<div style="display:flex;gap:14px;align-items:center;margin-bottom:14px"><button class="avw" data-a="setPhoto" aria-label="Change your profile picture">' + avatar(u, 'xl') + '<span class="cam">' + ic('camera', 15) + '</span></button><div style="min-width:0"><b style="font-size:16px">' + h(u.name || '') + '</b><div class="sm mut">' + h(u.role === 'Admin' ? (u.owner ? 'Owner · Admin' : 'Admin') : 'Staff · Accountant') + (a ? ' · ' + h(a.email) : '') + '</div></div></div>' +
+    '<div class="bar" style="margin:0"><button class="btn" data-a="setPhoto">' + (u.pic ? 'Change photo' : 'Add photo') + '</button>' + (u.pic ? '<button class="btn" data-a="delPhoto">Remove photo</button>' : '') + '<button class="btn" data-a="setName">Change name</button><button class="btn" data-a="setPin">Change PIN</button><button class="btn" data-a="lockNow">Lock now</button></div>');
+  x += card('Appearance', '<div class="fl">Colour</div><div class="sw">' + THEMES.map(t => '<button data-a="theme" data-t="' + t[0] + '" class="' + (theme() === t[0] ? 'on' : '') + '"><i style="background:linear-gradient(140deg,' + t[2] + ',' + t[3] + ')"></i>' + t[1] + '</button>').join('') + '</div><div class="hint">The colour is kept on this device only.</div>');
   x += card('Google Drive sync', !conf ? '<div class="note">Google sign-in is not set up in this copy of the app yet (config.js). The book is kept <b>on this device only</b> — download a backup file regularly.</div>'
     : !a ? '<p class="sm mut" style="margin-bottom:10px">Connect a Google account to keep a copy of the book in your own Google Drive and use it on your other devices.</p><button class="btn p" data-a="gSignIn">Continue with Google</button>'
     : kv('Google account', h(a.email)) + kv('Status', h(syncText()) + (sync.state.error ? '<div class="sm neg">' + h(sync.state.error) + '</div>' : '')) + kv('Last synced', ago(local('lastSync'))) + (local('unsynced') ? kv('Waiting to upload', 'yes') : '') +
@@ -26,7 +28,7 @@ pages.settings = { title: 'Settings', render() {
     (owner && pl !== 'pro' ? '<button class="btn p" data-a="upgrade">Upgrade to Pro</button>' : '') + '</div>' + (owner && pl !== 'pro' && CFG().UPGRADE_HELP ? '<div class="hint">' + h(CFG().UPGRADE_HELP) + '</div>' : ''));
   if (admin) {
     const users = list('usr').sort((p, q) => (q.owner || 0) - (p.owner || 0) || p.name.localeCompare(q.name));
-    x += card('Users &amp; staff', '<div class="rows">' + users.map(p => '<div class="row"><div class="av" style="background:' + (p.st === 'Active' ? 'var(--pr)' : 'var(--t3)') + '">' + h(p.name.charAt(0).toUpperCase()) + '</div><div class="m"><div class="t">' + h(p.name) + (p.owner ? ' <span class="tag g">Owner</span>' : '') + (p.st !== 'Active' ? ' <span class="tag rd">Removed</span>' : !p.pin ? ' <span class="tag o">has not joined yet</span>' : '') + '</div><div class="d">' + h(p.role + (p.email ? ' · ' + p.email : '')) + '</div></div>' +
+    x += card('Users &amp; staff', '<div class="rows">' + users.map(p => '<div class="row">' + avatar(p, '', p.st === 'Active' ? '' : 'background:var(--t3);filter:grayscale(1)') + '<div class="m"><div class="t">' + h(p.name) + (p.owner ? ' <span class="tag g">Owner</span>' : '') + (p.st !== 'Active' ? ' <span class="tag rd">Removed</span>' : !p.pin ? ' <span class="tag o">has not joined yet</span>' : '') + '</div><div class="d">' + h(p.role + (p.email ? ' · ' + p.email : '')) + '</div></div>' +
       (p.owner ? '' : '<button class="btn s" data-a="userMenu" data-id="' + h(p.id) + '">Manage</button>') + '</div>').join('') + '</div><div class="bar" style="margin:10px 0 0"><button class="btn" data-a="addUser">+ Add staff</button></div><div class="hint">Admin: 5-digit PIN, can edit, reverse and manage. Accountant: 6-digit PIN, can add entries.</div>');
     x += card('Currencies', '<div class="hint" style="margin:0 0 8px">The standard rate is used for net worth, as the default in forms, and for foreign income that is still in a wallet.</div>' + currencies(S.B).map(c => '<div class="row"><div class="m"><div class="t">' + h(c.symbol + ' ' + c.code) + '</div><div class="d">' + h(c.name) + '</div></div><span class="sm mut">1 ' + h(c.code) + ' = ৳</span><input class="in" style="width:92px" inputmode="decimal" value="' + h(c.rate) + '" data-c="curRate" data-code="' + h(c.code) + '"><button class="btn s d" data-a="curDel" data-code="' + h(c.code) + '">✕</button></div>').join('') + '<div class="bar" style="margin:10px 0 0"><button class="btn" data-a="curAdd">+ Add currency</button></div>');
   }
@@ -38,6 +40,27 @@ pages.settings = { title: 'Settings', render() {
 } };
 
 // ---- profile
+// The picture is cut to a square, made small (192 px, about 10 KB) and kept in the user's record, so the other devices get it too.
+async function squarePhoto(file, size = 192) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('not a picture')); i.src = url; });
+    const w = img.naturalWidth, hh = img.naturalHeight, s = Math.min(w, hh); if (!s) throw new Error('empty picture');
+    const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, size, size); g.imageSmoothingQuality = 'high'; g.drawImage(img, (w - s) / 2, (hh - s) / 2, s, s, 0, 0, size, size);
+    return c.toDataURL('image/jpeg', 0.85);
+  } finally { URL.revokeObjectURL(url); }
+}
+acts.setPhoto = async () => { const f = await pickFile('image/*'); if (!f) return; let pic; try { pic = await squarePhoto(f); } catch (e) { toast('That picture could not be opened. Try another one.', true); return; }
+  const r = A.saveUser(Object.assign({}, Acc.me(), { pic })); toast(r.error || 'Profile picture saved ✓', !!r.error); };
+acts.delPhoto = async () => { if (!(await ask('Remove your profile picture?', 'Remove', true))) return; const u = Object.assign({}, Acc.me()); delete u.pic; const r = A.saveUser(u); toast(r.error || 'Removed', !!r.error); };
+// ---- appearance (this device)
+const THEMES = [['green', 'Green', '#059669', '#01452E'], ['blue', 'Sky blue', '#1D5FD1', '#0B2A5B'], ['purple', 'Purple', '#6D3FD1', '#2A1A5E'], ['teal', 'Teal', '#0E7C8C', '#0C2F3A']];
+const theme = () => document.documentElement.getAttribute('data-theme') || 'green';
+acts.theme = el => { const t = THEMES.find(x => x[0] === el.dataset.t) || THEMES[0], root = document.documentElement;
+  if (t[0] === 'green') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t[0]);
+  try { if (t[0] === 'green') localStorage.removeItem('dh_theme'); else localStorage.setItem('dh_theme', t[0]); } catch (e) { /* stays for this visit only */ }
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.setAttribute('content', t[3]); render(); };
 acts.setName = () => { const u = Acc.me(); form({ title: 'Your name', values: { name: u.name }, focus: 'name', fields: [{ k: 'name', label: 'Name', req: true }], onSubmit: (v, F) => { const r = A.saveUser(Object.assign({}, u, { name: v.name })); if (r.error) return r.error; Acc.startSession(r.user); F.close(); toast('Saved ✓'); } }); };
 acts.setPin = () => { const u = Acc.me(), n = Acc.pinLen(u.role);
   form({ title: 'Change PIN', values: { old: '', p1: '', p2: '' }, focus: 'old', fields: [{ k: 'old', label: 'Current PIN', type: 'password', mode: 'numeric', max: 6, req: true }, { k: 'p1', label: 'New PIN (' + n + ' digits)', type: 'password', mode: 'numeric', max: n, req: true }, { k: 'p2', label: 'New PIN again', type: 'password', mode: 'numeric', max: n, req: true }],

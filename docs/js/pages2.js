@@ -1,12 +1,12 @@
 // Daily Hishab — pages: Shopping List, Investments, Projects, Reports, Income Tax, Categories.
 import { S, get, list, getD, setting } from './store.js';
 import * as A from './actions.js';
-import { pages, acts, inputs, h, sheet, ask, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, softNext, $ } from './ui.js';
+import { pages, acts, inputs, h, sheet, ask, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, softNext, $, choose, ico } from './ui.js';
 import { balances, periodSummary, incomeRows, expenseRows, projectTotals, unassignedCosts, taxNet, accCur, symOf, rateOf, currencies, typeLabel, isLive, INCOME_TYPES, EXPENSE_TYPES, NO_CASH, INV_TYPES, srcLabel } from './ledger.js';
 import { EMI_MONTHS, installment, firstBill, cardOverview } from './cards.js';
 import { curFYStart, fyLabel, fyRange, calcTax } from './tax.js';
 import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, parseAmount, dateRange } from './util.js';
-import { accOpts, personOpts, prjOpts, catOpts, subOpts, personForm, projectForm, investmentForm, categoryForm, accountForm } from './form.js';
+import { accOpts, personOpts, prjOpts, catOpts, subOpts, personForm, projectForm, investmentForm, categoryForm, accountForm, quickCat, catAdd } from './form.js';
 import { nm, txRow } from './pages.js';
 import * as ads from './ads.js';
 
@@ -15,14 +15,15 @@ const card = (title, body, extra) => '<div class="card"><h3><span>' + title + '<
 // ---------------------------------------------------------------- Shopping List
 // Write the list at home → tick and price at the shop → Checkout turns each item into an expense (or a credit purchase).
 pages.shopping = { title: 'Shopping List', render() {
-  const items = list('shop').filter(i => i.st !== 'P').sort((a, b) => num(a.sort) - num(b.sort)), cats = catOpts('expense');
+  const items = list('shop').filter(i => i.st !== 'P').sort((a, b) => num(a.sort) - num(b.sort));
   const ready = items.filter(i => A.shopStatus(i) === 'READY'), total = ready.reduce((a, i) => a + num(i.price), 0), hist = list('shopb').length;
-  const row = i => { const st = A.shopStatus(i), subs = subOpts('expense', i.cat), q = h(i.id);
+  const sel = (act, id, text, ph) => '<button type="button" class="in sel' + (text ? '' : ' ph') + '" data-a="' + act + '" data-id="' + id + '"><span>' + h(text || ph) + '</span></button>';
+  const row = i => { const st = A.shopStatus(i), q = h(i.id);
     return '<div class="si' + (st === 'READY' ? ' rdy' : '') + '" data-item="' + q + '"><div class="top"><input type="checkbox" data-c="shopChk" data-id="' + q + '"' + (i.checked ? ' checked' : '') + ' aria-label="Bought"><input class="nm" value="' + h(i.name) + '" data-c="shopName" data-id="' + q + '" aria-label="Item">' +
       (i.qty && !i.checked ? '<span class="tag">' + h(i.qty) + '</span>' : '') + '<button class="del" data-a="shopDel" data-id="' + q + '" aria-label="Delete">✕</button></div>' +
+      '<input class="nt" placeholder="Add a note (brand, size, which shop…)" maxlength="200" value="' + h(i.note || '') + '" data-c="shopNote" data-id="' + q + '" aria-label="Note for ' + h(i.name) + '">' +
       (i.checked ? '<div class="more"><input class="in" placeholder="Qty (5 kg)" value="' + h(i.qty || '') + '" data-c="shopQty" data-id="' + q + '"><input class="in" inputmode="decimal" placeholder="Price" value="' + h(i.price || '') + '" data-c="shopPrice" data-id="' + q + '">' +
-        '<select class="in" data-c="shopCat" data-id="' + q + '"><option value="">Category…</option>' + cats.map(c => '<option value="' + h(c.id) + '"' + (c.id === i.cat ? ' selected' : '') + '>' + h(c.label) + '</option>').join('') + '</select>' +
-        '<select class="in" data-c="shopSub" data-id="' + q + '"><option value="">' + (subs.length ? 'Sub-category…' : 'No sub-category') + '</option>' + subs.map(s => '<option value="' + h(s.id) + '"' + (s.id === i.sub ? ' selected' : '') + '>' + h(s.label + (s.sub ? ' — ' + s.sub : '')) + '</option>').join('') + '</select></div>' +
+        sel('shopCat', q, nm('cat', i.cat), 'Category…') + sel('shopSub', q, nm('cat', i.sub), 'Sub-category…') + '</div>' +
         '<div class="hint"' + (st === 'SELECTED' ? '' : ' hidden') + '>Enter the price and category to check out.</div>' : '') + '</div>'; };
   return '<div class="shop-add"><input class="in" id="shopNew" placeholder="Add item… (e.g. Rice 5 kg)" data-keep="shopnew" enterkeyhint="done"><button class="btn p" data-a="shopAdd">+ Add</button></div>' +
     (items.map(row).join('') || '<div class="empty">Your list is empty. Add what you need to buy.</div>') +
@@ -46,7 +47,13 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id
 const shopUp = (el, p) => { const r = A.shopUpdate(el.dataset.id, p); if (r.error) { toast(r.error, true); render(); } };
 const shopSoft = (el, p) => { softNext(); shopUp(el, p); };
 inputs.shopChk = el => shopUp(el, { checked: el.checked }); inputs.shopName = el => shopSoft(el, { name: el.value }); inputs.shopQty = el => shopSoft(el, { qty: el.value });
-inputs.shopPrice = el => shopSoft(el, { price: el.value.trim() === '' ? '' : parseAmount(el.value) }); inputs.shopCat = el => shopUp(el, { cat: el.value }); inputs.shopSub = el => shopUp(el, { sub: el.value });
+inputs.shopPrice = el => shopSoft(el, { price: el.value.trim() === '' ? '' : parseAmount(el.value) }); inputs.shopNote = el => shopSoft(el, { note: el.value });
+// Category / Sub-category of an item: a list to search, with "+ Add" for a name that is not there yet
+acts.shopCat = el => { const it = get('shop', el.dataset.id); if (!it) return;
+  choose({ title: 'Category — ' + it.name, cur: it.cat, ph: 'Search categories', items: () => catOpts('expense'), add: { label: '+ Add Category', fn: (x, done) => quickCat('expense', '', x, done) }, onPick: id => shopUp(el, { cat: id }) }); };
+acts.shopSub = el => { const it = get('shop', el.dataset.id); if (!it) return;
+  choose({ title: 'Sub-category — ' + it.name, cur: it.sub, none: '— None —', ph: 'Search sub-categories', items: () => subOpts('expense', it.cat),
+    add: { label: '+ Add Sub-Category', fn: (x, done) => quickCat('expense', (get('shop', it.id) || {}).cat || null, x, done) }, onPick: id => shopUp(el, { sub: id }) }); };
 acts.shopDel = el => { const r = A.shopDelete(el.dataset.id); if (r.error) toast(r.error, true); };
 acts.shopOut = () => {
   const B = S.B, ids = list('shop').filter(i => A.shopStatus(i) === 'READY').sort((a, b) => num(a.sort) - num(b.sort)).map(i => i.id); if (!ids.length) return;
@@ -75,10 +82,10 @@ acts.shopOut = () => {
       { k: 'efeeType', label: 'Processing fee as', type: 'seg', half: true, opts: [['amt', 'Amount'], ['pct', 'Percent %']], show: v => v.emiOn && v.type === 'paid' && isCard(v) }, { k: 'efee', label: v => (v.efeeType === 'pct' ? 'Processing fee (%)' : 'Processing fee (৳)'), type: 'num', half: true, ph: '0', show: v => v.emiOn && v.type === 'paid' && isCard(v), hint: v => (v.efeeType === 'pct' && emiFee(v) ? 'Fee = <b>' + money(emiFee(v)) + '</b>' : '') },
       { k: 'feeOn', type: 'check', text: 'Add a service fee', show: v => v.type !== 'credit' }, { k: 'feeType', label: 'Fee as', type: 'seg', half: true, opts: [['amt', 'Amount'], ['pct', 'Percent %']], show: v => v.feeOn && v.type !== 'credit' },
       { k: 'fee', label: v => (v.feeType === 'pct' ? 'Fee (%)' : 'Fee (' + sym(v.cur) + ')'), type: 'num', half: true, show: v => v.feeOn && v.type !== 'credit', hint: v => (v.feeType === 'pct' && feeOf(v) ? 'Fee = <b>' + units(feeOf(v), sym(v.cur)) + '</b>' : '') },
-      { k: 'feeCat', label: 'Fee category', type: 'select', show: v => v.feeOn && v.type !== 'credit', opts: () => catOpts('expense').map(c => [c.id, c.label]) },
+      { k: 'feeCat', label: 'Fee category', type: 'pick', show: v => v.feeOn && v.type !== 'credit', opts: () => catOpts('expense'), add: catAdd('expense') },
       { k: 'prj', label: 'Project (optional)', type: 'pick', none: '— None —', half: true, show: () => list('prj').length > 0, opts: prjOpts }, { k: 'ref', label: 'Reference (optional)', half: true }, { k: 'note', label: 'Notes (optional)' },
       { k: 'sum', type: 'html', html: v => { const r = A.shopCheckout(spec(v), false); if (r.error) return '<div class="note">' + h(r.error) + '</div>'; const s = r.summary, f = x => (s.cur === 'BDT' ? money(x) : units(x, sym(s.cur)));
-        let x = '<div class="card" style="background:var(--sa);box-shadow:none;margin:0"><h3>Summary — please check</h3>' + s.rows.map(w => kv(h(w.x.name) + (w.disc ? ' <span class="sm mut">(−' + f(w.disc) + ')</span>' : ''), f(w.net))).join('') + (s.disc ? kv('Discount', '−' + f(s.disc), 'pos') : '') + kv('Total', f(s.total) + (s.cur !== 'BDT' ? ' = ' + money(s.totalBdt) : ''), 'tot') +
+        let x = '<div class="card" style="background:var(--sa);box-shadow:none;margin:0"><h3>Summary — please check</h3>' + s.rows.map(w => kv(h(w.x.name) + (w.disc ? ' <span class="sm mut">(−' + f(w.disc) + ')</span>' : '') + (w.x.note ? '<br><span class="sm mut">' + h(w.x.note) + '</span>' : ''), f(w.net))).join('') + (s.disc ? kv('Discount', '−' + f(s.disc), 'pos') : '') + kv('Total', f(s.total) + (s.cur !== 'BDT' ? ' = ' + money(s.totalBdt) : ''), 'tot') +
           (v.type !== 'credit' ? kv('Leaves ' + h(nm('acc', v.acc) || 'the account'), (accCur(B, v.acc || '') !== 'BDT' ? f(s.paid + s.fee) : money(s.paidBdt + s.feeBdt)) + (s.fee ? ' (incl. fee)' : ''), 'neg') : '') + (s.dueBdt ? kv('Owed to ' + h(nm('ppl', v.person) || '…') + ' (বাকি)', money(s.dueBdt), 'neg') : '');
         if (v.emiOn && v.type === 'paid' && isCard(v)) { const n = +v.months, inst = installment(s.totalBdt, n, num(v.erate)), fb = firstBill(v.date, get('acc', v.acc).sday); x += kv('EMI each month × ' + n, money(inst)) + kv('First bill', niceDate(fb.date)) + kv('Total interest', money(Math.max(0, r2(inst * n - s.totalBdt)))); }
         return x + '</div>'; } }],
@@ -91,7 +98,7 @@ acts.shopOut = () => {
 acts.shopHist = () => sheet('Shopping history', '', { render: () => { const bs = list('shopb').sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (a.at < b.at ? 1 : -1)));
   return bs.map(b => { const items = list('shop').filter(i => i.batch === b.id && i.st === 'P');
     return '<div class="card"><h3><span>' + niceDate(b.date) + ' · ' + items.length + ' item' + (items.length > 1 ? 's' : '') + '</span><span>' + money(b.total) + '</span></h3><div class="sm mut" style="margin-bottom:6px">' + h([b.type === 'paid' ? 'Fully paid' : b.type === 'credit' ? 'On credit' : 'Partly paid', nm('acc', b.acc), nm('ppl', b.person), b.due ? 'due ' + money(b.due) : '', b.disc ? 'discount ' + b.disc : '', b.emi ? 'EMI' : ''].filter(Boolean).join(' · ')) + '</div><div class="rows">' +
-      items.map(i => '<button class="row" data-a="tx" data-id="' + h(i.txn) + '"><div class="m"><div class="t">' + h(i.name) + (i.qty ? ' <span class="tag">' + h(i.qty) + '</span>' : '') + '</div><div class="d">' + h(nm('cat', i.cat) + (i.sub ? ' › ' + nm('cat', i.sub) : '')) + '</div></div><div class="a">' + money(i.priceBdt) + '</div></button>').join('') + '</div></div>'; }).join('') || '<div class="empty">Nothing bought through the list yet.</div>'; } });
+      items.map(i => '<button class="row" data-a="tx" data-id="' + h(i.txn) + '"><div class="m"><div class="t">' + h(i.name) + (i.qty ? ' <span class="tag">' + h(i.qty) + '</span>' : '') + '</div><div class="d">' + h(nm('cat', i.cat) + (i.sub ? ' › ' + nm('cat', i.sub) : '') + (i.note ? ' · ' + i.note : '')) + '</div></div><div class="a">' + money(i.priceBdt) + '</div></button>').join('') + '</div></div>'; }).join('') || '<div class="empty">Nothing bought through the list yet.</div>'; } });
 
 // ---------------------------------------------------------------- Investments
 pages.investments = { title: 'Investments', render() {
@@ -119,10 +126,10 @@ acts.prj = el => { const id = el.dataset.id;
       '<div class="hint">A due booked for the project counts once: when booked, not again when it is paid.</div></div><div class="bar noprint"><button class="btn s" data-a="editPrj" data-id="' + h(id) + '">Edit</button><button class="btn s d" data-a="delMaster" data-coll="prj" data-id="' + h(id) + '">Delete</button></div><div class="rows">' + (tx.map(t => txRow(t)).join('') || '<div class="empty">No entries for this project</div>') + '</div>'; } }); };
 
 // ---------------------------------------------------------------- Reports
-const REPORTS = [['inc', 'Income Report', '💰', 1], ['exp', 'Expense Report', '💸', 1], ['pnl', 'Profit & Loss', '📊', 1], ['cf', 'Cash Flow', '🔄', 1], ['txs', 'Entry Summary', '📝', 1], ['bs', 'Balance Sheet', '⚖️'], ['nw', 'Net Worth', '💎'], ['rec', 'Receivable Report', '📥'], ['pay', 'Payable Report', '📤'],
-  ['invr', 'Investment Report', '📈'], ['bud', 'Budget (this month)', '🎯'], ['acc', 'Account Balances', '🏦'], ['ps', 'Party Balances', '👤']];
+const REPORTS = [['inc', 'Income Report', 'in', 1, 'g'], ['exp', 'Expense Report', 'out', 1, 'rd'], ['pnl', 'Profit & Loss', 'chart', 1, 'vi'], ['cf', 'Cash Flow', 'swap', 1, 'bl'], ['txs', 'Entry Summary', 'book', 1, 'n'], ['bs', 'Balance Sheet', 'safe', 0, 'bl'], ['nw', 'Net Worth', 'wallet', 0, 'g'], ['rec', 'Receivable Report', 'in', 0, 'g'], ['pay', 'Payable Report', 'out', 0, 'o'],
+  ['invr', 'Investment Report', 'trend', 0, 'g'], ['bud', 'Budget (this month)', 'tag', 0, 'o'], ['acc', 'Account Balances', 'bank', 0, ''], ['ps', 'Party Balances', 'users', 0, 'vi']];
 pages.reports = { title: 'Reports', gate: go => ads.gate('reports', go), render() {
-  const btn = r => '<button class="card tap" data-a="report" data-id="' + r[0] + '" style="display:flex;align-items:center;gap:12px"><div class="ico">' + r[2] + '</div><b>' + r[1] + '</b></button>';
+  const btn = r => '<button class="card tap" data-a="report" data-id="' + r[0] + '" style="display:flex;align-items:center;gap:12px">' + ico(r[2], r[4]) + '<b>' + r[1] + '</b></button>';
   return '<div class="sec" style="margin-top:0">For a period</div>' + periodBar('rpt') + '<div class="grid w">' + REPORTS.filter(r => r[3]).map(btn).join('') + '</div><div class="sec">As of today</div><div class="grid w">' + REPORTS.filter(r => !r[3]).map(btn).join('') + '</div>';
 } };
 const sumBy = (rows, key, valf) => { const m = {}; rows.forEach(x => { const k = key(x); m[k] = (m[k] || 0) + valf(x); }); return m; };
@@ -194,15 +201,20 @@ acts.taxAssign = el => { const p = $('#un-' + CSS.escape(el.dataset.id)).value; 
 acts.taxSkip = el => { const T = taxSet(), n = Object.assign({}, T.notProject); n[el.dataset.id] = true; saveTaxSet({ notProject: n }); };
 
 // ---------------------------------------------------------------- Categories
-let catTab = 'expense';
+let catTab = 'expense', catQ = '';
 pages.categories = { title: 'Categories', render() {
   const m = dateRange('month'), sp = spentByCat(m.from, m.to), subSp = {}; expenseRows(S.B, getD(), m.from, m.to, {}).forEach(x => { if (x.t.sub) subSp[x.t.sub] = (subSp[x.t.sub] || 0) + x.amount; });
-  const cats = list('cat').filter(c => c.type === catTab && !c.parent).sort((a, b) => a.name.localeCompare(b.name));
+  // the search box finds a category by its own name or by one of its sub-categories (then only the matching ones are listed)
+  const qq = catQ.trim().toLowerCase(), hit = x => x.name.toLowerCase().indexOf(qq) >= 0, subsOf = c => list('cat').filter(s => s.parent === c.id).sort((a, b) => a.name.localeCompare(b.name));
+  const cats = list('cat').filter(c => c.type === catTab && !c.parent && (!qq || hit(c) || subsOf(c).some(hit))).sort((a, b) => a.name.localeCompare(b.name));
   return '<div class="bar"><div class="chips"><button class="chip' + (catTab === 'expense' ? ' on' : '') + '" data-a="catTab" data-t="expense">Expense</button><button class="chip' + (catTab === 'income' ? ' on' : '') + '" data-a="catTab" data-t="income">Income</button></div><button class="btn p" data-a="addCat">+ Category</button></div>' +
-    (cats.map(c => { const subs = list('cat').filter(s => s.parent === c.id).sort((a, b) => a.name.localeCompare(b.name)), s = sp[c.id] || 0;
+    '<div class="bar"><input class="in" type="search" style="flex:1" placeholder="Search categories and sub-categories" value="' + h(catQ) + '" data-i="catQ" data-keep="catq" autocomplete="off" aria-label="Search categories"></div>' +
+    (cats.map(c => { const all = subsOf(c), subs = qq && !hit(c) ? all.filter(hit) : all, s = sp[c.id] || 0;
       return '<div class="card"><h3><span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + h(c.color || '#6B7280') + ';margin-right:8px"></span>' + h(c.name) + '</span><span class="noprint"><button class="btn s" data-a="addSub" data-id="' + h(c.id) + '">+ Sub</button> <button class="btn s" data-a="editCat" data-id="' + h(c.id) + '">Edit</button> <button class="btn s d" data-a="delMaster" data-coll="cat" data-id="' + h(c.id) + '">✕</button></span></h3>' +
         (catTab === 'expense' && (c.budget || s) ? '<div class="sm mut" style="margin-bottom:6px">This month ' + money(s) + (c.budget ? ' of budget ' + money(c.budget) : '') + '</div>' + (c.budget ? '<div class="prog" style="margin-bottom:8px"><i style="width:' + Math.min(100, Math.round(s / c.budget * 100)) + '%;background:' + (s > c.budget ? 'var(--rd)' : 'var(--pr)') + '"></i></div>' : '') : '') +
-        (subs.length ? '<div class="rows">' + subs.map(x => '<div class="row"><div class="m"><div class="t">↳ ' + h(x.name) + '</div></div>' + (subSp[x.id] ? '<span class="sm mut">' + money(subSp[x.id]) + '</span>' : '') + '<button class="btn s" data-a="editCat" data-id="' + h(x.id) + '">Edit</button><button class="btn s d" data-a="delMaster" data-coll="cat" data-id="' + h(x.id) + '">✕</button></div>').join('') + '</div>' : '') + '</div>'; }).join('') || '<div class="empty">No categories</div>');
+        (subs.length ? '<div class="rows">' + subs.map(x => '<div class="row"><div class="m"><div class="t">↳ ' + h(x.name) + '</div></div>' + (subSp[x.id] ? '<span class="sm mut">' + money(subSp[x.id]) + '</span>' : '') + '<button class="btn s" data-a="editCat" data-id="' + h(x.id) + '">Edit</button><button class="btn s d" data-a="delMaster" data-coll="cat" data-id="' + h(x.id) + '">✕</button></div>').join('') + '</div>' : '') + '</div>'; }).join('') || (qq ? '<div class="card"><div class="empty" style="padding:14px 10px 10px">No category matches “' + h(catQ.trim()) + '”.</div><button class="btn p w" data-a="addCatQ">+ Add “' + h(catQ.trim()) + '” as a new ' + catTab + ' category</button></div>' : '<div class="empty">No categories</div>'));
 } };
 acts.catTab = el => { catTab = el.dataset.t; render(); };
+inputs.catQ = el => { catQ = el.value; render(); };
+acts.addCatQ = () => quickCat(catTab, '', catQ, () => { catQ = ''; render(); });
 acts.addCat = () => categoryForm(catTab, '', ''); acts.addSub = el => categoryForm(catTab, el.dataset.id, ''); acts.editCat = el => { const c = get('cat', el.dataset.id); categoryForm(c.type, c.parent, '', null, c.id); };

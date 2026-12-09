@@ -5,7 +5,7 @@ import * as A from './actions.js';
 import * as Acc from './account.js';
 import * as sync from './sync.js';
 import * as ads from './ads.js';
-import { $, h, showPage, initHistory, closeAll } from './ui.js';
+import { $, h, showPage, initHistory, closeAll, paintMe, avatar, pages } from './ui.js';
 import { keyForm, openImport } from './settings.js';
 
 const CFG = () => globalThis.DH_CONFIG || {};
@@ -17,7 +17,7 @@ function show(html) { $('#splash').hidden = true; $('#app').hidden = true; close
 function err(m) { const e = gate().querySelector('.gerr'); if (e) e.textContent = m || ''; }
 function enterApp() {
   $('#splash').hidden = true; gate().hidden = true; gate().innerHTML = ''; $('#app').hidden = false;
-  const u = Acc.me(); $('#meName').textContent = u.name; $('#meRole').textContent = u.role === 'Admin' ? 'Admin' : 'Accountant'; $('#meAv').textContent = $('#hAv').textContent = u.name.charAt(0).toUpperCase();
+  paintMe(Acc.me()); if (pages.dashboard && pages.dashboard.leave) pages.dashboard.leave();      // balances start hidden every time the app is opened or unlocked
   if (!started) { started = true; initHistory(); }
   A.emiSync();
   showPage('dashboard', null, true); ads.zone('dashboard');
@@ -74,7 +74,7 @@ function setup(usersOnly) {
 }
 function lock(note) {
   const a = sync.account(), c = Acc.candidates(), one = c.length === 1 ? c[0] : null, max = Math.max.apply(null, c.map(u => Acc.pinLen(u.role)).concat([5]));
-  show('<div class="gcard"><h2 style="text-align:center">' + h(one ? one.name : 'Enter your PIN') + '</h2>' + (a ? '<p style="text-align:center">' + h(a.email) + '</p>' : '') +
+  show('<div class="gcard">' + (one ? avatar(one, 'xl') : '') + '<h2 style="text-align:center">' + h(one ? one.name : 'Enter your PIN') + '</h2>' + (a ? '<p style="text-align:center">' + h(a.email) + '</p>' : '') +
     '<input class="in pin" id="gUnlock" type="password" inputmode="numeric" maxlength="' + max + '" autocomplete="off" data-focus aria-label="PIN"><div class="gerr">' + h(note || '') + '</div>' +
     '<div class="glinks">' + (a ? '<button class="lnk" data-g="logout">Logout</button>' : '') + '</div></div>');
 }
