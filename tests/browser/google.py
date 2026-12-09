@@ -112,8 +112,10 @@ def add_expense(pg, amount, desc, mobile=True):
     else: pg.click('#top [data-a=addEntry]')
     pg.fill('.layer:last-child [data-k=amount]', str(amount)); pg.click('.layer:last-child [data-pk=acc] .dd'); pg.click('.layer:last-child [data-pk=acc] .it:has-text("Cash")')
     pg.click('.layer:last-child [data-pk=cat] .dd'); pg.click('.layer:last-child [data-pk=cat] .it:has-text("Food")'); pg.fill('.layer:last-child [data-k=desc]', desc); pg.click('.layer:last-child [data-go]'); pg.wait_for_timeout(150)
-def more(pg, name): pg.click('#tabs [data-a=more]'); pg.locator('.menu .btn', has_text=re.compile(r'\s' + name + '$')).click(); pg.wait_for_timeout(120)
-kpi = lambda pg, label: num(pg.inner_text('.k:has(.l:text-is("%s")) .v' % label))
+def more(pg, name): pg.click('#tabs [data-a=more]'); pg.locator('.menu .btn', has_text=re.compile(r'(^|\s)' + name + '$')).click(); pg.wait_for_timeout(120)
+def kpi(pg, label):                           # the Dashboard hides balances until "Tap for balance"
+    if pg.locator('#main .bal[data-on="0"]').count(): pg.click('#main .bal')
+    return num(pg.inner_text('.k:has(.l:text-is("%s")) .v' % label))
 books = lambda: [f for f in G['files'].values() if f['props'].get('dh') == 'book' and not f.get('deleted')]
 backups = lambda: [f for f in G['files'].values() if f['props'].get('dh') == 'backup' and not f.get('deleted')]
 
