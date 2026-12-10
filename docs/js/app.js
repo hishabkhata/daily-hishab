@@ -1,5 +1,5 @@
 // Daily Hishab — start-up. Opens the book from the device (instant), then lets sync and the rest follow.
-import { openStore, on, list, getD } from './store.js';
+import { openStore, on, list, getD, setting } from './store.js';
 import * as sync from './sync.js';
 import * as Acc from './account.js';
 import * as ads from './ads.js';
@@ -9,7 +9,7 @@ import { openEntry } from './form.js';
 import { txRow, nm } from './pages.js';
 import './pages2.js';
 import { syncText } from './settings.js';
-import { lc, money } from './util.js';
+import { lc, money, setMain } from './util.js';
 
 // page, icon, name, icon colour (in menus)
 const NAV = [['dashboard', 'home', 'Dashboard', ''], ['entries', 'book', 'Entries', 'bl'], ['income', 'in', 'Income', 'g'], ['expense', 'out', 'Expense', 'rd'], ['payments', 'cash', 'Payments', 'vi'], ['accounts', 'bank', 'Accounts', ''], ['people', 'users', 'Debts & Credits', 'o'], ['shopping', 'cart', 'Shopping List', 'bl'],
@@ -52,7 +52,7 @@ async function boot() {
   on(() => {                                     // any change to the book: redraw; if this user's access or PIN changed on another device, lock
     if ($('#app').hidden) return;
     if (!Acc.sessionUser()) { route(); return; }
-    paintMe(Acc.me()); render(); if (wasIn !== (Acc.plan() === 'pro')) { wasIn = Acc.plan() === 'pro'; ads.zone(view.page); }
+    setMain(setting('mainCur')); paintMe(Acc.me()); render(); if (wasIn !== (Acc.plan() === 'pro')) { wasIn = Acc.plan() === 'pro'; ads.zone(view.page); }
   });
   // the same book open in two tabs or windows of one device: when one changes it, the other reloads it from the device
   if ('BroadcastChannel' in window) { const bc = new BroadcastChannel('daily-hishab'); let t = 0;

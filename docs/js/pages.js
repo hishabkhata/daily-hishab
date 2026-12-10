@@ -4,7 +4,7 @@ import * as A from './actions.js';
 import { pages, acts, inputs, h, sheet, ask, menu, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, pref, setPref, showPage, view, choose, ic, ico, avatar, greeting, hue, bcard } from './ui.js';
 import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, NON_EDITABLE, standing, srcLabel } from './ledger.js';
 import { cardOverview, EMI_MONTHS, installment } from './cards.js';
-import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, byDateAsc, lc } from './util.js';
+import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, byDateAsc, lc, MAIN } from './util.js';
 import { openEntry, accountForm, personForm, prjOpts } from './form.js';
 
 export const nm = (coll, id) => { const r = S.B[coll][id]; return r && !r.d ? r.name : id ? '(deleted)' : ''; };
@@ -52,9 +52,9 @@ acts.tx = el => {
     if (t.st === 'R') x += '<div class="note r">Reversed' + (t.revAt ? ' on ' + niceDate(t.revAt.slice(0, 10)) : '') + (t.revBy ? ' by ' + h(t.revBy) : '') + '. It is not counted anywhere.</div>';
     x += '<div class="card">' + kv('Description', h(t.desc || '—'));
     if (t.cat) x += kv('Category', h(nm('cat', t.cat) + (t.sub ? ' › ' + nm('cat', t.sub) : '')));
-    if (t.type === 'transfer') x += kv('From', h(nm('acc', t.acc))) + kv('To', h(nm('acc', t.to))) + (t.rate ? kv('Rate', '৳' + t.rate) + kv('Arrived', units(t.recv, symOf(B, accCur(B, t.to)).trim())) : '');
+    if (t.type === 'transfer') x += kv('From', h(nm('acc', t.acc))) + kv('To', h(nm('acc', t.to))) + (t.rate ? kv('Rate', MAIN.sym + t.rate) + kv('Arrived', units(t.recv, symOf(B, accCur(B, t.to)).trim())) : '');
     else if (t.acc) x += kv('Account', h(nm('acc', t.acc)));
-    if (t.fx) x += kv('Foreign amount', units(t.fx.a, symOf(B, t.fx.c).trim()) + ' @ ৳' + t.fx.r + ' = ' + money(Math.abs(t.amt)));
+    if (t.fx) x += kv('Foreign amount', units(t.fx.a, symOf(B, t.fx.c).trim()) + ' @ ' + MAIN.sym + t.fx.r + ' = ' + money(Math.abs(t.amt)));
     if (t.type === 'credit_purchase') x += kv('Paid now', money(t.paid)) + kv('Still owed (বাকি)', money(due), 'neg');
     if (t.person) x += kv('Person', '<button class="lnk" data-a="party" data-id="' + h(t.person) + '">' + h(nm('ppl', t.person)) + '</button>');
     if (t.prj) x += kv('Project', h(nm('prj', t.prj))); if (t.inv) x += kv('Investment', h(nm('inv', t.inv)));
@@ -63,7 +63,7 @@ acts.tx = el => {
     if (t.kind === 'fee' && D.parentOf[id]) x += kv('Fee of', '<button class="lnk" data-a="tx" data-id="' + h(t.link) + '">' + h(D.parentOf[id].desc) + '</button>');
     x += kv('Entered by', h((t.by || '—') + (t.at ? ' · ' + niceDate(String(t.at).slice(0, 10)) : ''))) + '</div>';
     if (fxv) { const sym = symOf(B, fxv.cur).trim(), lbl = { withdrawn: 'withdrawn', fee: 'paid as fee', spent: 'spent', exchanged: 'exchanged' };
-      x += card('৳ value — actually received', fxv.segs.map(s => kv(units(s.u, sym) + ' ' + lbl[s.kind] + ' on ' + shortDate(s.date) + ' @ ৳' + r2(s.rate), money(s.u * s.rate))).join('') + Object.keys(fxv.open).map(k => kv(units(fxv.open[k], sym) + ' still in ' + h(k) + ' @ standard ৳' + fxv.std, money(fxv.open[k] * fxv.std))).join('') + kv('Counted as income', money(fxv.value), 'tot') +
+      x += card(MAIN.sym.trim() + ' value — actually received', fxv.segs.map(s => kv(units(s.u, sym) + ' ' + lbl[s.kind] + ' on ' + shortDate(s.date) + ' @ ' + MAIN.sym + r2(s.rate), money(s.u * s.rate))).join('') + Object.keys(fxv.open).map(k => kv(units(fxv.open[k], sym) + ' still in ' + h(k) + ' @ standard ' + MAIN.sym.trim() + fxv.std, money(fxv.open[k] * fxv.std))).join('') + kv('Counted as income', money(fxv.value), 'tot') +
         (fxv.openUnits > 0 ? '<div class="hint">Money not yet withdrawn is counted at the standard rate in Settings and updates when you withdraw it.</div>' : '')); }
     if (t.hist && t.hist.length) x += card('Edit history', t.hist.map(e => '<div class="kv"><span>' + h((e.at ? niceDate(String(e.at).slice(0, 10)) + ' · ' : '') + (e.by || '')) + '<br><span class="sm">' + h(e.reason || '') + '</span></span><span>' + (e.prev && e.prev.amt !== undefined ? 'was ' + money(e.prev.amt) : '') + '</span></div>').join(''));
     if (live && A.isAdmin()) {
@@ -83,7 +83,7 @@ export function emiForm(txnIds) {
   form({ title: 'Convert to EMI', submit: 'Create plan', values: { months: '6', rate: '', feeType: 'amt', fee: '' },
     fields: [{ k: 'info', type: 'html', html: () => '<div class="note i">' + h(t.desc) + ' — ' + money(P) + ' on ' + h(nm('acc', t.acc)) + '</div>' },
       { k: 'months', label: 'Months', type: 'seg', opts: EMI_MONTHS.map(m => [String(m), m + ' mo']) }, { k: 'rate', label: 'Interest % a year (0 = no-cost)', type: 'num', ph: '0' },
-      { k: 'feeType', label: 'Processing fee as', type: 'seg', half: true, opts: [['amt', 'Amount'], ['pct', 'Percent %']] }, { k: 'fee', label: v => (v.feeType === 'pct' ? 'Processing fee (%)' : 'Processing fee (৳)'), type: 'num', half: true, ph: '0', hint: v => (v.feeType === 'pct' && feeOf(v) ? 'Fee = <b>' + money(feeOf(v)) + '</b>' : '') },
+      { k: 'feeType', label: 'Processing fee as', type: 'seg', half: true, opts: [['amt', 'Amount'], ['pct', 'Percent %']] }, { k: 'fee', label: v => (v.feeType === 'pct' ? 'Processing fee (%)' : 'Processing fee (' + MAIN.sym.trim() + ')'), type: 'num', half: true, ph: '0', hint: v => (v.feeType === 'pct' && feeOf(v) ? 'Fee = <b>' + money(feeOf(v)) + '</b>' : '') },
       { k: 'pv', type: 'html', html: v => { const n = +v.months, inst = installment(P, n, num(v.rate)); return '<div class="two"><div class="k"><div class="l">Each month</div><div class="v">' + money(inst) + '</div></div><div class="k"><div class="l">Total interest</div><div class="v">' + money(Math.max(0, inst * n - P)) + '</div></div></div>'; } }],
     onSubmit: (v, F) => { if (v.feeType === 'pct' && num(v.fee) >= 100) return 'The fee percent must be less than 100'; const r = A.emiCreateFor(txnIds, { months: v.months, rate: num(v.rate), fee: feeOf(v) }); if (r.error) return r.error; F.close(); toast('EMI plan created ✓'); } });
 }
@@ -112,7 +112,7 @@ pages.dashboard = { title: 'Dashboard', leave() { balOn = false; }, render() {
   let x = '<section class="hero"><button class="hello only-d" data-a="me" aria-label="Your profile">' + avatar(u, 'lg') + '<span><small>' + greeting() + ',</small><b>' + h(u.name) + '</b></span></button>' +
     '<div class="acard"><button class="acsel" data-a="dashAcc" aria-label="Choose the account shown here">' + (acc ? accIco(acc) : ico('wallet')) + '<span class="m"><b>' + h(acc ? acc.name : 'All accounts') + '</b><small>' + h(acc ? accSub(acc) : 'Cash, bank & mobile · ' + nAcc + ' account' + (nAcc === 1 ? '' : 's')) + '</small></span><span class="chg">Change' + ic('chev', 14, 2.4) + '</span></button>' +
     '<div class="l" style="margin-top:12px">' + label + '</div>' +
-    '<button class="bal" data-a="balToggle" data-on="' + (balOn ? 1 : 0) + '" aria-pressed="' + balOn + '" aria-label="' + (balOn ? 'Hide the balance' : 'Show the balance') + '"><span class="coin">' + (balOn ? ic('eyeoff', 18) : '৳') + '</span><span class="v">' + (balOn ? value + (approx ? '<small>' + approx + '</small>' : '') : 'Tap for balance') + '</span></button>' +
+    '<button class="bal" data-a="balToggle" data-on="' + (balOn ? 1 : 0) + '" aria-pressed="' + balOn + '" aria-label="' + (balOn ? 'Hide the balance' : 'Show the balance') + '"><span class="coin"' + (MAIN.sym.trim().length > 1 ? ' style="font-size:12px"' : '') + '>' + (balOn ? ic('eyeoff', 18) : MAIN.sym.trim()) + '</span><span class="v">' + (balOn ? value + (approx ? '<small>' + approx + '</small>' : '') : 'Tap for balance') + '</span></button>' +
     '<div class="nwr"><span class="l">Net Worth</span>' + (balOn && fxTxt ? '<span class="fx">incl. ' + h(fxTxt) + '</span>' : '') + '<span class="v2' + (balOn ? '' : ' msk') + '">' + (balOn ? money(b.netWorth) : MASK) + '</span></div></div></section>';
   x += '<div class="qa">' + q('out', 'Expense', '#E11D48', 'data-a="addEntry" data-type="expense"') + q('in', 'Income', '#059669', 'data-a="addEntry" data-type="income"') + q('swap', 'Transfer', '#2563EB', 'data-a="addEntry" data-type="transfer"') + q('cash', 'Payment', '#7C3AED', 'data-a="addEntry" data-type="receive_payment"') +
     q('bill', 'Pay Bill', '#D97706', 'data-a="addEntry" data-type="pay_bill"') + q('cart', 'Shopping', '#0891B2', 'data-a="nav" data-nav="shopping"') + q('chart', 'Reports', '#4F46E5', 'data-a="nav" data-nav="reports"') + q('grid', 'All pages', '#475569', 'data-a="more"') + '</div>';
@@ -166,8 +166,10 @@ pages.income = { title: 'Income', render() {
   prj.forEach(p => { if (p.profit > 0) by['Project profit — ' + p.name] = p.profit; });
   const top = Object.keys(by).sort((a, b) => by[b] - by[a]).slice(0, 3);
   return periodBar('inc') + '<div class="grid">' + kpi('Net income', money(tot), tot >= 0 ? 'pos' : 'neg', chg ? 'after ' + money(chg) + ' charges' : '') + (prj.length ? kpi('Project net profit', money(prjTot), prjTot >= 0 ? 'pos' : 'neg', 'counted as income', 'goPrj') : '') + (chg ? kpi('Charges deducted', money(chg), 'neg') : '') + kpi('Entries', I.rows.length) + top.map(c => kpi(h(c), money(by[c]), 'pos')).join('') + '</div>' +
-    breakdown('Income by category', by, tot, 'pos') +
-    (prj.length ? card('Projects — net profit counted as income', '<div class="rows" id="incPrj">' + prj.map(p => '<button class="row" data-a="prj" data-id="' + h(p.id) + '">' + ico('folder', 'o') + '<div class="m"><div class="t">' + h(p.name) + '</div><div class="d">Income ' + money(p.inc) + ' − costs ' + money(p.cost) + (p.chg ? ' − charges ' + money(p.chg) : '') + '</div></div><div class="a"><span class="' + (p.profit >= 0 ? 'pos' : 'neg') + '">' + money(p.profit) + '</span></div></button>').join('') + '</div><div class="sm mut" style="padding:8px 2px 0">A project\'s own income and costs are listed under Projects, not here. Only its net profit in this period counts as income.</div>') : '') +
+    breakdown('Income by category', by, tot, 'pos', 'Other charges and project losses') +
+    (prj.length ? '<div class="kw"><div class="card bk"><div class="bkh"><span><b>Project profit</b><small>' + prj.length + (prj.length === 1 ? ' project' : ' projects') + ' · counted as income</small></span><span class="bkt"><small>Net profit</small><b class="' + (prjTot >= 0 ? 'pos' : 'neg') + '">' + money(prjTot) + '</b></span></div><div class="rows" id="incPrj">' +
+      prj.map(p => '<button class="row tx ' + (p.profit >= 0 ? 't-in' : 't-out') + '" data-a="prj" data-id="' + h(p.id) + '">' + ico('folder', p.profit >= 0 ? 'g' : 'rd') + '<div class="m"><div class="t">' + h(p.name) + '</div><div class="x"><span class="tag g">Income ' + money(p.inc) + '</span><span class="tag rd">Costs ' + money(p.cost) + '</span>' + (p.chg ? '<span class="tag o">Charges ' + money(p.chg) + '</span>' : '') + '</div></div><div class="a"><span class="' + (p.profit >= 0 ? 'pos' : 'neg') + '">' + money(p.profit) + '</span><small class="dt">' + (p.profit >= 0 ? 'net profit' : 'net loss') + '</small></div></button>').join('') +
+      '</div></div><div class="kn">Only a project\'s net profit in this period counts as income. Its own income and costs are listed under Projects.</div></div>' : '') +
     card('Income entries', paged('inc', I.rows.map(x => x.t).sort(byDateDesc), t => txRow(t), 'No income in this period'));
 } };
 
@@ -214,7 +216,7 @@ pages.accounts = { title: 'Accounts', render() {
   const acCard = a => accCard(a, D.acc[a.id] || 0, B);
   let x = '<div class="qa sm noprint">' + qs('bank', 'Account', '#059669', 'data-a="addAcc"', 'Add an account') + qs('card', 'Card', '#7C3AED', 'data-a="addAcc" data-type="cc"', 'Add a credit card') + qs('safe', 'Deposit', '#2563EB', 'data-a="addEntry" data-type="new_deposit"', 'Open a deposit (DPS)') + qs('safe', 'FDR', '#0891B2', 'data-a="addEntry" data-type="new_fdr"', 'Open an FDR') +
     qs('cash', 'Loan', '#D97706', 'data-a="addEntry" data-type="loan_given"', 'Give or take a loan') + qs('swap', 'Transfer', '#475569', 'data-a="addEntry" data-type="transfer"', 'Transfer between accounts') + '</div>';
-  x += '<div class="grid">' + kpi('Available (৳)', money(b.liquid)) + kpi('Foreign wallets', '≈ ' + money(b.foreignBdt)) + kpi('Deposits & FDR', money(b.dep + b.fdr)) + (cc.length ? kpi('Credit card due', money(-b.cc), b.cc < 0 ? 'neg' : '') : '') + '</div>';
+  x += '<div class="grid">' + kpi('Available (' + MAIN.sym.trim() + ')', money(b.liquid)) + kpi('Foreign wallets', '≈ ' + money(b.foreignBdt)) + kpi('Deposits & FDR', money(b.dep + b.fdr)) + (cc.length ? kpi('Credit card due', money(-b.cc), b.cc < 0 ? 'neg' : '') : '') + '</div>';
   x += '<div class="sec">Cash, bank, mobile &amp; wallets</div><div class="grid x">' + (accs.filter(a => a.st !== 'Inactive').map(acCard).join('') || '<div class="empty">No accounts yet</div>') + accs.filter(a => a.st === 'Inactive').map(acCard).join('') + '</div>';
   if (cc.length) x += '<div class="sec">Credit cards</div><div class="grid x">' + cc.map(c => bcard({ attrs: 'data-a="card" data-id="' + h(c.id) + '"', color: accColor({ name: c.name, type: 'cc' }), icon: 'card', name: h(c.name), amount: money(c.outstanding), amountCls: c.outstanding ? 'neg' : '', label: 'Outstanding',
     info: (c.limit ? ['<span class="prog"><i style="width:' + c.usedPct + '%;background:' + (c.usedPct > 85 ? 'var(--rd)' : 'var(--c)') + '"></i></span>', ['Available', money(c.available)], ['Limit', money(c.limit)]] : []).concat([['This month', money(c.bill.remaining), c.bill.remaining ? 'neg' : 'pos'], ['Next month', money(c.bill.next)]]),

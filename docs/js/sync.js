@@ -173,6 +173,7 @@ async function backupFolder() {
   id = f.length ? f[0].id : (await createFile('Daily Hishab Backups', 'application/vnd.google-apps.folder', { dh: 'backups' })).id;
   setLocal('backupFolder', id); return id;
 }
+export const dailyKeep = () => { const n = (CFG().BACKUP || {}).DAILY_KEEP; return n == null ? 30 : Math.max(0, Number(n) || 0); };
 export const listBackups = () => listFiles("appProperties has { key='dh' and value='backup' } and trashed=false", 'id,name,size,createdTime,appProperties', '&orderBy=createdTime%20desc');
 const KIND_LABEL = { daily: 'Daily', monthly: 'Monthly', manual: 'Manual', auto: 'Before change' };
 export async function backupNow(kind = 'manual', label) {
@@ -185,12 +186,15 @@ export async function backupNow(kind = 'manual', label) {
 }
 async function prune() {
   const keep = Object.assign({ daily: 30, monthly: 12, manual: 30, auto: 10 }, { daily: (CFG().BACKUP || {}).DAILY_KEEP, monthly: (CFG().BACKUP || {}).MONTHLY_KEEP, manual: (CFG().BACKUP || {}).MANUAL_KEEP }), seen = {};
-  for (const f of await listBackups()) { const k = (f.appProperties && f.appProperties.kind) || 'manual'; seen[k] = (seen[k] || 0) + 1; if (seen[k] > (keep[k] || 30)) await g('DELETE', API + '/files/' + f.id).catch(() => {}); }
+  for (const f of await listBackups()) { const k = (f.appProperties && f.appProperties.kind) || 'manual'; seen[k] = (seen[k] || 0) + 1; if (seen[k] > (keep[k] == null ? 30 : Math.max(0, Number(keep[k]) || 0))) await g('DELETE', API + '/files/' + f.id).catch(() => {}); }
 }
 async function autoBackup() {
   if (!hasBook() || local('lastBackupDay') === today()) return;
-  const all = await listBackups(), day = today(), month = day.slice(0, 7), mine = all.filter(f => f.appProperties && (f.appProperties.kind === 'daily' || f.appProperties.kind === 'monthly'));
-  if (!mine.some(f => f.appProperties.day === day)) await backupNow(mine.some(f => f.appProperties.kind === 'monthly' && String(f.appProperties.day).slice(0, 7) === month) ? 'daily' : 'monthly');
+  // One automatic backup a day. Each is a "daily" one, so after a new one is saved and verified prune() leaves the newest 30
+  // (BACKUP.DAILY_KEEP) and deletes the oldest. (Until build 8 the first one of a month was kept apart as "monthly";
+  // those already in Drive are left alone, up to BACKUP.MONTHLY_KEEP of them.)
+  const all = await listBackups(), day = today(), mine = all.filter(f => f.appProperties && (f.appProperties.kind === 'daily' || f.appProperties.kind === 'monthly'));
+  if (!mine.some(f => f.appProperties.day === day)) await backupNow('daily');
   setLocal('lastBackupDay', day);
 }
 export async function readBackup(id) { const snap = await download(id); if (!isSnapshot(snap)) throw new AppError('BAD_FILE', 'This backup cannot be read.'); return snap; }

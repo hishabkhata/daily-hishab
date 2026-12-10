@@ -3,7 +3,7 @@
 import { S, get, list, put, patch, remove, batch, getD, setting, setSetting } from './store.js';
 import { BASIC_TYPES, IN_TYPES, SIGNED_TYPES, NO_CASH, INV_TYPES, NON_EDITABLE, isLive, accCur, rateOf, typeLabel, refCount, findByName, currencies } from './ledger.js';
 import * as cards from './cards.js';
-import { num, r2, str, lc, uid, today, isDate } from './util.js';
+import { num, r2, str, lc, uid, today, isDate, MAIN } from './util.js';
 
 let ctx = { id: '', name: 'system', role: 'Admin' };
 export const setUser = u => { ctx = u || { id: '', name: 'system', role: 'Admin' }; };
@@ -61,7 +61,7 @@ function buildBasic(d) {
     const ac = acct ? accCur(B, acct) : 'BDT';
     if (ac !== 'BDT' && cur !== ac && NO_CASH.indexOf(type) < 0) return err('That account holds ' + ac + ' — enter the amount in ' + ac);
     if (cur !== 'BDT') {
-      if (bdtOnly) return err('This entry is recorded in ৳');
+      if (bdtOnly) return err('This entry is recorded in ' + MAIN.sym.trim());
       rate = num(d.rate); if (!(rate > 0)) return err('Enter the ' + cur + ' rate');
       if (!currencies(B).some(c => c.code === cur)) return err('Currency ' + cur + ' is not set up (Settings → Currencies)');
       fx = { c: cur, a: Math.abs(entered), r: rate }; bdt = r2(Math.abs(entered) * rate);
@@ -175,7 +175,7 @@ export function addSaving(kind, d) {
   if (!name) return err('Enter a name');
   if (p <= 0) return err('Enter the principal amount');
   if (!validAcc(d.acc)) return err('Account not found');
-  if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ৳ account');
+  if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ' + MAIN.sym.trim() + ' account');
   const opened = isDate(d.opened) ? d.opened : isDate(d.date) ? d.date : today();
   return batch(() => {
     const rec = put(fdr ? 'fdr' : 'dep', { id: uid(fdr ? 'FDR' : 'DEP'), name, bank: str(d.bank), principal: p, rate: num(d.rate), opened, maturity: isDate(d.maturity) ? d.maturity : '' });
@@ -207,7 +207,7 @@ export function addLoan(d) {
   if (amt <= 0) return err('Enter amount');
   if (!person || !get('ppl', person)) return err('Select a person');
   if (!validAcc(d.acc)) return err('Account not found');
-  if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ৳ account');
+  if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ' + MAIN.sym.trim() + ' account');
   const date = isDate(d.date) ? d.date : today();
   return batch(() => {
     const rec = put('loan', { id: uid('LN'), name, type, person, amount: amt, date, due: isDate(d.due) ? d.due : '', rate: num(d.rate) });
@@ -291,6 +291,14 @@ export function deleteMaster(coll, id) {
   if (coll === 'cat' && list('cat').some(c => c.parent === id)) return err('Delete its sub-categories first');
   remove(coll, id); return ok();
 }
+// The main currency: what every amount in the book is in. Only its sign, code and name are kept — no amount is converted.
+export function saveMainCurrency(m) {
+  if (!isAdmin()) return err('Only an Admin can change the main currency');
+  const code = str(m && m.code).toUpperCase(), symbol = str(m && m.symbol).replace(/[<>&"'\\\s]/g, '').slice(0, 4), name = str(m && m.name).slice(0, 40);
+  if (!/^[A-Z]{3}$/.test(code)) return err('The code is 3 letters, like BDT or USD');
+  if (currencies(S.B).some(c => c.code === code)) return err(code + ' is in your list of other currencies. Remove it there first.');
+  setSetting('mainCur', { code, symbol: symbol || (code === 'BDT' ? '৳' : code), name: name || code }); return ok();
+}
 export function saveCurrencies(listIn) {
   if (!isAdmin()) return err('Only an Admin can change currencies');
   if (!Array.isArray(listIn)) return err('Invalid list');
@@ -298,6 +306,7 @@ export function saveCurrencies(listIn) {
   for (const c0 of listIn) {
     const c = c0 || {}, code = str(c.code).toUpperCase();
     if (!/^[A-Z]{3}$/.test(code) || code === 'BDT') return err('Invalid currency code: ' + code);
+    if (code === MAIN.code) return err(code + ' is the main currency of the book');
     if (seen[code]) return err('Duplicate currency ' + code);
     if (num(c.rate) <= 0) return err(code + ' rate must be more than 0');
     seen[code] = 1; clean.push({ code, symbol: str(c.symbol).slice(0, 4) || code, name: str(c.name).slice(0, 40) || code, rate: num(c.rate) });
@@ -349,7 +358,7 @@ export function shopCheckout(spec, save) {
   const type = spec.type; if (['paid', 'credit', 'partial'].indexOf(type) < 0) return err('Choose the purchase type');
   if (!isDate(spec.date)) return err('Choose the purchase date');
   const cur = str(spec.cur).toUpperCase() || 'BDT'; let rate = 1;
-  if (cur !== 'BDT') { if (!currencies(B).some(c => c.code === cur)) return err('Currency ' + cur + ' is not set up (Settings → Currencies)'); rate = num(spec.rate); if (!(rate > 0)) return err('Enter the exchange rate (1 ' + cur + ' = ৳ …)'); }
+  if (cur !== 'BDT') { if (!currencies(B).some(c => c.code === cur)) return err('Currency ' + cur + ' is not set up (Settings → Currencies)'); rate = num(spec.rate); if (!(rate > 0)) return err('Enter the exchange rate (1 ' + cur + ' = ' + MAIN.sym.trim() + ' …)'); }
   const prices = items.map(x => num(x.price)), gross = r2(prices.reduce((a, b) => a + b, 0));
   const dType = spec.discountType === 'percent' ? 'percent' : 'amount', dVal = Math.max(0, r2(spec.discount));
   if (dType === 'percent' && dVal >= 100) return err('The discount must be less than 100%');
@@ -366,14 +375,14 @@ export function shopCheckout(spec, save) {
     if (!account) return err('Choose the account you paid from');
     const a = get('acc', account); if (!a) return err('Account not found'); if (a.st === 'Inactive') return err('That account is inactive');
     ac = accCur(B, account);
-    if (ac !== 'BDT' && ac !== cur) return err('That account holds ' + ac + '. Pay from a ৳ account or a ' + cur + ' account.');
-    if (ac !== 'BDT' && type !== 'paid') return err('Credit and partial purchases record the due in ৳ — pay the part paid now from a ৳ account.');
+    if (ac !== 'BDT' && ac !== cur) return err('That account holds ' + ac + '. Pay from a ' + MAIN.sym.trim() + ' account or a ' + cur + ' account.');
+    if (ac !== 'BDT' && type !== 'paid') return err('Credit and partial purchases record the due in ' + MAIN.sym.trim() + ' — pay the part paid now from a ' + MAIN.sym.trim() + ' account.');
   } else account = '';
   const emi = spec.emi && parseInt(spec.emi.months, 10) > 0 ? spec.emi : null;
   if (emi) {
     if (type !== 'paid') return err('EMI is for fully paid credit card purchases');
     const card = get('acc', account); if (!card || card.type !== 'cc') return err('EMI needs a credit card as the payment account');
-    if (ac !== 'BDT') return err('EMI is available for ৳ credit cards');
+    if (ac !== 'BDT') return err('EMI is available for ' + MAIN.sym.trim() + ' credit cards');
     const te = cards.validTerms(emi); if (te) return err(te);
   }
   const fee = Math.max(0, r2(spec.fee)); if (fee > 0 && !account) return err('A service fee needs the account it was paid from');
@@ -413,7 +422,7 @@ export function shopCheckout(spec, save) {
 export function emiCreate(planId, cardId, txnIds, terms, opts) {
   opts = opts || {}; const e = cards.validTerms(terms); if (e) return err(e);
   const card = get('acc', cardId); if (!card || card.type !== 'cc') return err('Choose a credit card');
-  if (accCur(S.B, cardId) !== 'BDT') return err('EMI is available for ৳ credit cards');
+  if (accCur(S.B, cardId) !== 'BDT') return err('EMI is available for ' + MAIN.sym.trim() + ' credit cards');
   if (S.B.emi[planId] && !S.B.emi[planId].d) return ok({ planId, already: true });
   const busy = {}; list('emi').forEach(p => { if ((p.st || 'Active') === 'Active') (p.txns || []).forEach(x => { busy[x] = 1; }); });
   let principal = 0, first = null; const items = [];

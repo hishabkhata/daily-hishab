@@ -3,7 +3,7 @@ import { S, get, list, getD, setting } from './store.js';
 import * as A from './actions.js';
 import { form, toast, h, acts } from './ui.js';
 import { accCur, rateOf, symOf, currencies, standing, typeLabel, INV_TYPES, isLive, NON_EDITABLE } from './ledger.js';
-import { num, r2, money, today, units } from './util.js';
+import { num, r2, money, today, units, MAIN } from './util.js';
 import * as ads from './ads.js';
 
 const SPECIAL = ['new_deposit', 'new_fdr', 'deposit_withdrawal', 'fdr_interest', 'loan_given', 'loan_received', 'loan_repay_received', 'loan_repay_paid'];
@@ -69,7 +69,7 @@ export function accountForm(done, id, presetType) {
     values: { name: a ? a.name : '', type: a ? a.type : presetType || 'bank', cur: a ? a.cur || 'BDT' : 'BDT', balance: '', limit: a ? a.limit : '', sday: a ? a.sday : '', dday: a ? a.dday : '', st: a ? a.st || 'Active' : 'Active' },
     fields: [{ k: 'name', label: 'Account name', req: true, ph: 'e.g. City Bank, bKash' },
       { k: 'type', label: 'Type', type: 'select', opts: Object.keys(ACC_KIND).map(k => [k, ACC_KIND[k]]) },
-      { k: 'cur', label: 'Currency', type: 'select', opts: () => [['BDT', '৳ BDT']].concat(currencies(S.B).map(c => [c.code, c.symbol + ' ' + c.code])), hint: () => (a ? 'Can only be changed while the account has no entries.' : '') },
+      { k: 'cur', label: 'Currency', type: 'select', opts: () => [['BDT', MAIN.sym.trim() + ' ' + MAIN.code]].concat(currencies(S.B).map(c => [c.code, c.symbol + ' ' + c.code])), hint: () => (a ? 'Can only be changed while the account has no entries.' : '') },
       { k: 'balance', label: v => (v.type === 'cc' ? 'Amount owed now (enter as minus, e.g. -5000)' : 'Opening balance'), type: 'num', show: () => !a, ph: '0' },
       { k: 'limit', label: 'Credit limit', type: 'num', half: true, show: v => v.type === 'cc' }, { k: 'sday', label: 'Statement day (1–31)', type: 'num', half: true, show: v => v.type === 'cc' },
       { k: 'dday', label: 'Payment due day (1–31)', type: 'num', half: true, show: v => v.type === 'cc', hint: () => 'The bill is worked out from these two days.' },
@@ -121,16 +121,16 @@ export function openEntry(pre = {}) {
       { k: 'type', label: 'Type', type: 'select', half: true, opts: () => (edit ? [[v.type, typeLabel(v.type)]] : TYPE_OPTS) },
       { k: 'date', label: 'Date', type: 'date', half: true, req: true },
       { k: 'credit', type: 'check', text: 'Bought on credit (বাকি) — all or part is still owed', show: () => t() === 'expense' },
-      { k: 'cur', label: 'Entered in', type: 'seg', opts: () => [['BDT', '৳ BDT']].concat(currencies(B).map(c => [c.code, c.symbol + ' ' + c.code])), show: () => !bdtOnly() && currencies(B).length > 0 },
+      { k: 'cur', label: 'Entered in', type: 'seg', opts: () => [['BDT', MAIN.sym.trim() + ' ' + MAIN.code]].concat(currencies(B).map(c => [c.code, c.symbol + ' ' + c.code])), show: () => !bdtOnly() && currencies(B).length > 0 },
       { k: 'from', label: 'From account', type: 'pick', req: isTr, show: isTr, opts: () => accOpts(), add: { label: '+ Add account', fn: (x, vv, done) => accountForm(done) } },
       { k: 'to', label: 'To account', type: 'pick', req: isTr, show: isTr, opts: () => accOpts(a => a.id !== v.from), add: { label: '+ Add account', fn: (x, vv, done) => accountForm(done) } },
       { k: 'amount', type: 'num', half: true, ph: '0',
-        label: () => (isTr() ? 'Amount sent (' + sym(fromCur()) + ')' : t() === 'new_deposit' || t() === 'new_fdr' ? 'Principal (৳)' : 'Amount (' + sym(bdtOnly() ? 'BDT' : v.cur) + ')'),
+        label: () => (isTr() ? 'Amount sent (' + sym(fromCur()) + ')' : t() === 'new_deposit' || t() === 'new_fdr' ? 'Principal (' + MAIN.sym.trim() + ')' : 'Amount (' + sym(bdtOnly() ? 'BDT' : v.cur) + ')'),
         hint: () => (t() === 'adjustment' || t() === 'opening_balance' ? 'Use a minus amount to lower the balance.' : t() === 'deposit_withdrawal' ? 'Total received (principal + profit). Leave 0 to use the principal.' : noAcct() ? 'Records a due only — no account balance changes.' : ''),
         req: () => t() !== 'deposit_withdrawal' },
-      { k: 'rate', type: 'num', half: true, label: () => '1 ' + (isTr() ? (fromCur() !== 'BDT' ? fromCur() : toCur()) : v.cur) + ' = ৳', show: () => (isTr() ? fromCur() !== toCur() : !bdtOnly() && v.cur !== 'BDT'),
+      { k: 'rate', type: 'num', half: true, label: () => '1 ' + (isTr() ? (fromCur() !== 'BDT' ? fromCur() : toCur()) : v.cur) + ' = ' + MAIN.sym.trim(), show: () => (isTr() ? fromCur() !== toCur() : !bdtOnly() && v.cur !== 'BDT'),
         req: true, hint: () => (isTr() ? (num(v.amount) && num(v.rate) ? 'Arrives: <b>' + units(recvCalc(), sym(toCur())) + '</b>' : '') : num(v.amount) && num(v.rate) ? '= <b>' + money(num(v.amount) * num(v.rate)) + '</b>' : '') },
-      { k: 'paid', type: 'num', half: true, label: 'Paid now (৳)', show: isBaki, ph: '0', hint: () => 'Still owed (বাকি): <b>' + money(Math.max(0, num(v.amount) - num(v.paid))) + '</b>' },
+      { k: 'paid', type: 'num', half: true, label: 'Paid now (' + MAIN.sym.trim() + ')', show: isBaki, ph: '0', hint: () => 'Still owed (বাকি): <b>' + money(Math.max(0, num(v.amount) - num(v.paid))) + '</b>' },
       { k: 'link', type: 'select', label: () => (t() === 'deposit_withdrawal' ? 'Deposit / FDR' : t() === 'fdr_interest' ? 'FDR' : t() === 'loan_repay_received' ? 'Loan you gave' : 'Loan you took'), show: () => LINKED.indexOf(t()) >= 0, req: true, opts: () => linkOpts(t()) },
       { k: 'acc', type: 'pick', show: () => !isTr() && !noAcct(), opts: () => accOpts(isSp() ? a => (a.cur || 'BDT') === 'BDT' : null), add: { label: '+ Add account', fn: (x, vv, done) => accountForm(done) },
         label: () => (isBaki() ? 'Paid from account (only if “Paid now” is more than 0)' : t() === 'new_investment' ? 'Account (leave empty if no cash moved)' : t() === 'deposit_withdrawal' ? 'Receive into account' : t() === 'fdr_interest' ? 'Interest credited to' : 'Account'),

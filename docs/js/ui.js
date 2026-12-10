@@ -39,7 +39,14 @@ const IC = {
   card: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
-  safe: '<rect x="3" y="4" width="18" height="15" rx="2.5"/><circle cx="12" cy="11.5" r="3"/><path d="M12 8.5v-1M7 19v2M17 19v2"/>'
+  safe: '<rect x="3" y="4" width="18" height="15" rx="2.5"/><circle cx="12" cy="11.5" r="3"/><path d="M12 8.5v-1M7 19v2M17 19v2"/>',
+  cloud: '<path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.6a4.5 4.5 0 0 1-.5 8.9z"/><path d="M12 16v-5M9.8 13l2.2-2.2 2.2 2.2"/>',
+  history: '<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 4v4.5H8M12 7.5V12l3 2"/>',
+  down: '<path d="M12 3.5v11M7.5 10.5 12 15l4.5-4.5M4.5 19.5h15"/>',
+  up: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4.5 19.5h15"/>',
+  sheet: '<rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M4 9.5h16M4 15h16M10 9.5v11"/>',
+  shield: '<path d="M12 3 4.5 6v5.5c0 4.5 3.1 8 7.5 9.5 4.4-1.5 7.5-5 7.5-9.5V6z"/><path d="m9 12 2.2 2.2L15.2 10"/>',
+  coins: '<ellipse cx="9" cy="7.5" rx="5.5" ry="3"/><path d="M3.5 7.5v4.5c0 1.7 2.5 3 5.5 3M3.5 12v4.5c0 1.7 2.5 3 5.5 3"/><ellipse cx="15.5" cy="14" rx="5" ry="2.8"/><path d="M10.5 14v3.7c0 1.5 2.2 2.8 5 2.8s5-1.3 5-2.8V14"/>'
 };
 export const ic = (name, size = 22, sw = 1.9) => '<svg class="ic" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + sw + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (IC[name] || '') + '</svg>';
 export const ico = (name, cls) => '<div class="ico' + (cls ? ' ' + cls : '') + '">' + ic(name, 19) + '</div>';
@@ -271,9 +278,16 @@ export const bcard = o => '<div class="kw"><button class="card tap bc' + (o.cls 
   (o.note ? '<div class="kn">' + o.note + '</div>' : '') + '</div>';
 export const kv = (l, v, cls) => '<div class="kv' + (cls === 'tot' ? ' tot' : '') + '"><span>' + l + '</span><span class="' + (cls && cls !== 'tot' ? cls : '') + '">' + v + '</span></div>';
 const PALETTE = ['#059669', '#2563EB', '#7C3AED', '#D97706', '#E11D48', '#0891B2', '#4F46E5', '#6B7280', '#DC2626', '#9CA3AF'];
-export function breakdown(title, map, total, cls) {
-  const arr = Object.keys(map).map(n => ({ n, a: map[n] })).filter(x => x.a > 0).sort((a, b) => b.a - a.a), max = arr.length ? arr[0].a : 1;
-  return '<div class="card"><h3>' + h(title) + '</h3>' + (arr.length ? arr.map((c, i) => '<div class="bd"><div class="h"><span>' + h(c.n) + '</span><span class="b ' + (cls || '') + ' nw">' + money(c.a) + ' <span class="mut sm">(' + (total ? Math.round(c.a / total * 100) : 0) + '%)</span></span></div><div class="prog"><i style="width:' + Math.round(c.a / max * 100) + '%;background:' + PALETTE[i % 10] + '"></i></div></div>').join('') : '<div class="empty">No data</div>') + '</div>';
+// A breakdown by category: the total at the top, ONE bar cut into the categories, then one line per category
+// (its colour, its name, its share, its amount). The share is of the categories listed, so the lines add up to 100%.
+// When the total is not the sum of the lines (income: charges that belong to no category, a project's loss), one last line says so.
+export function breakdown(title, map, total, cls, restLabel) {
+  const arr = Object.keys(map).map(n => ({ n, a: map[n] })).filter(x => x.a > 0).sort((a, b) => b.a - a.a), sum = arr.reduce((a, c) => a + c.a, 0) || 1;
+  const col = i => (i < 9 ? PALETTE[i] : '#9CA3AF'), pct = a => { const p = a / sum * 100; return p >= 99.5 && arr.length > 1 ? '99' : p < 1 ? '<1' : String(Math.round(p)); };
+  return '<div class="card bk"><div class="bkh"><span><b>' + h(title) + '</b><small>' + (arr.length ? arr.length + (arr.length === 1 ? ' category' : ' categories') : 'Nothing in this period') + '</small></span>' + (arr.length ? '<span class="bkt"><small>Total</small><b class="' + (cls || '') + '">' + money(total) + '</b></span>' : '') + '</div>' +
+    (arr.length ? '<div class="bd bx"><div class="stk" role="img" aria-label="' + h(title) + '">' + arr.map((c, i) => '<i style="flex-grow:' + Math.max(c.a / sum * 1000, 6).toFixed(1) + ';background:' + col(i) + '"></i>').join('') + '</div>' +
+      arr.map((c, i) => '<div class="bxr"><i style="background:' + col(i) + '"></i><span class="n">' + h(c.n) + '</span><span class="p">' + pct(c.a) + '%</span><b class="' + (cls || '') + '">' + money(c.a) + '</b></div>').join('') +
+      (Math.abs(total - sum) >= 0.005 ? '<div class="bxr adj"><i></i><span class="n">' + h(restLabel || 'Other adjustments') + '</span><b class="' + (total - sum < 0 ? 'neg' : 'pos') + '">' + money(total - sum) + '</b></div>' : '') + '</div>' : '<div class="empty">No data</div>') + '</div>';
 }
 // period filter: one row of chips per page, remembered on the device
 const PERIODS = [['today', 'Today'], ['7d', '7 days'], ['month', 'This month'], ['last_month', 'Last month'], ['3m', '3 months'], ['year', 'This year'], ['last_year', 'Last year'], ['all', 'All'], ['custom', 'Custom']];

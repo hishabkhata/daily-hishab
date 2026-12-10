@@ -4,10 +4,10 @@ import * as A from './actions.js';
 import * as Acc from './account.js';
 import * as sync from './sync.js';
 import * as ads from './ads.js';
-import { pages, acts, inputs, h, sheet, ask, form, toast, render, kv, menu, $, ic, avatar } from './ui.js';
+import { pages, acts, inputs, h, sheet, ask, form, toast, render, kv, menu, $, ic, ico, avatar, choose } from './ui.js';
 import { currencies, typeLabel, isLive } from './ledger.js';
 import { readXlsx, convertV3 } from './importer.js';
-import { num, today, niceDate, parseAmount, byDateDesc } from './util.js';
+import { num, today, niceDate, parseAmount, byDateDesc, MAIN } from './util.js';
 import { nm } from './pages.js';
 
 const CFG = () => globalThis.DH_CONFIG || {};
@@ -15,7 +15,7 @@ const card = (title, body) => '<div class="card"><h3><span>' + title + '</span><
 const ago = t => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : niceDate(new Date(t).toISOString().slice(0, 10)); };
 export const syncText = () => ({ off: 'On this device only', signin: 'Sign in needed', idle: 'Saved to Google Drive', syncing: 'Syncing…', offline: 'Offline — saved on this device', error: 'Sync problem', revoked: 'Access removed' }[sync.state.status] || '');
 
-pages.settings = { title: 'Settings', render() {
+pages.settings = { title: 'Settings', leave() { bkOpen = false; }, render() {
   const u = Acc.me() || {}, a = sync.account(), admin = A.isAdmin(), owner = Acc.isOwnerDevice(), pl = Acc.plan(), conf = sync.configured();
   let x = card('You', '<div style="display:flex;gap:14px;align-items:center;margin-bottom:14px"><button class="avw" data-a="setPhoto" aria-label="Change your profile picture">' + avatar(u, 'xl') + '<span class="cam">' + ic('camera', 15) + '</span></button><div style="min-width:0"><b style="font-size:16px">' + h(u.name || '') + '</b><div class="sm mut">' + h(u.role === 'Admin' ? (u.owner ? 'Owner · Admin' : 'Admin') : 'Staff · Accountant') + (a ? ' · ' + h(a.email) : '') + '</div></div></div>' +
     '<div class="bar" style="margin:0"><button class="btn" data-a="setPhoto">' + (u.pic ? 'Change photo' : 'Add photo') + '</button>' + (u.pic ? '<button class="btn" data-a="delPhoto">Remove photo</button>' : '') + '<button class="btn" data-a="setName">Change name</button><button class="btn" data-a="setPin">Change PIN</button><button class="btn" data-a="lockNow">Lock now</button></div>');
@@ -26,18 +26,29 @@ pages.settings = { title: 'Settings', render() {
   x += card('Google Drive sync', !conf ? '<div class="note">Google sign-in is not set up in this copy of the app yet (config.js). The book is kept <b>on this device only</b> — download a backup file regularly.</div>'
     : !a ? '<p class="sm mut" style="margin-bottom:10px">Connect a Google account to keep a copy of the book in your own Google Drive and use it on your other devices.</p><button class="btn p" data-a="gSignIn">Continue with Google</button>'
     : kv('Google account', h(a.email)) + kv('Status', h(syncText()) + (sync.state.error ? '<div class="sm neg">' + h(sync.state.error) + '</div>' : '')) + kv('Last synced', ago(local('lastSync'))) + (local('unsynced') ? kv('Waiting to upload', 'yes') : '') +
-      '<div class="bar" style="margin:10px 0 0"><button class="btn p" data-a="syncNow">Sync now</button>' + (sync.state.status === 'signin' ? '<button class="btn" data-a="gSignIn">Sign in again</button>' : '') + '</div>');
+      '<div class="bar" style="margin:10px 0 0"><button class="btn p" data-a="syncNow">Sync now</button>' + (sync.state.status === 'signin' ? '<button class="btn" data-a="gSignIn">Sign in again</button>' : '') + '</div><div class="hint">Every entry is saved to your Google Drive a few seconds after you make it — and again whenever the app is opened.</div>');
   if (conf) x += card('Plan', '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><b>' + (pl === 'pro' ? '⭐ Pro — no ads' : 'Free — with ads') + '</b><div class="sm mut">' + (!owner ? 'Staff follow the owner\'s plan.' : pl === 'pro' ? 'License Key active for ' + h(a ? a.email : '') : 'Upgrade to remove the ads and open every page.') + '</div></div>' +
     (owner && pl !== 'pro' ? '<button class="btn p" data-a="upgrade">Upgrade to Pro</button>' : '') + '</div>' + (owner && pl !== 'pro' && CFG().UPGRADE_HELP ? '<div class="hint">' + h(CFG().UPGRADE_HELP) + '</div>' : ''));
   if (admin) {
     const users = list('usr').sort((p, q) => (q.owner || 0) - (p.owner || 0) || p.name.localeCompare(q.name));
     x += card('Users &amp; staff', '<div class="rows">' + users.map(p => '<div class="row">' + avatar(p, '', p.st === 'Active' ? '' : 'background:var(--t3);filter:grayscale(1)') + '<div class="m"><div class="t">' + h(p.name) + (p.owner ? ' <span class="tag g">Owner</span>' : '') + (p.st !== 'Active' ? ' <span class="tag rd">Removed</span>' : !p.pin ? ' <span class="tag o">has not joined yet</span>' : '') + '</div><div class="d">' + h(p.role + (p.email ? ' · ' + p.email : '')) + '</div></div>' +
       (p.owner ? '' : '<button class="btn s" data-a="userMenu" data-id="' + h(p.id) + '">Manage</button>') + '</div>').join('') + '</div><div class="bar" style="margin:10px 0 0"><button class="btn" data-a="addUser">+ Add staff</button></div><div class="hint">Admin: 5-digit PIN, can edit, reverse and manage. Accountant: 6-digit PIN, can add entries.</div>');
-    x += card('Currencies', '<div class="hint" style="margin:0 0 8px">The standard rate is used for net worth, as the default in forms, and for foreign income that is still in a wallet.</div>' + currencies(S.B).map(c => '<div class="row"><div class="m"><div class="t">' + h(c.symbol + ' ' + c.code) + '</div><div class="d">' + h(c.name) + '</div></div><span class="sm mut">1 ' + h(c.code) + ' = ৳</span><input class="in" style="width:92px" inputmode="decimal" value="' + h(c.rate) + '" data-c="curRate" data-code="' + h(c.code) + '"><button class="btn s d" data-a="curDel" data-code="' + h(c.code) + '">✕</button></div>').join('') + '<div class="bar" style="margin:10px 0 0"><button class="btn" data-a="curAdd">+ Add currency</button></div>');
+    // Currencies: first the main one (every amount in the book is in it), then the others with their rate to the main one
+    const others = currencies(S.B);
+    x += card('Currencies', '<div class="fl" style="margin-top:0">Main currency</div><button class="acsel" data-a="mainCur" id="mainCur">' + curB(MAIN.sym.trim()) + '<span class="m"><b>' + h(MAIN.name) + '</b><small>' + h(MAIN.code) + ' · all amounts are in it</small></span><span class="chg">Change' + ic('chev', 14, 2.4) + '</span></button>' +
+      '<div class="fl fl2" style="margin-top:16px"><span>Other currencies</span>' + (others.length ? '<span>Value of 1 in ' + h(MAIN.sym.trim()) + '</span>' : '') + '</div>' + (others.length ? '<div class="curs">' + others.map(c => '<div class="curr">' + curB(String(c.symbol).trim(), ' sm') + '<span class="m"><b>' + h(c.code) + '</b><small>' + h(c.name) + '</small></span><label><span>1 ' + h(c.code) + ' =</span><input class="in" inputmode="decimal" value="' + h(c.rate) + '" data-c="curRate" data-code="' + h(c.code) + '" aria-label="Rate of ' + h(c.code) + '"><span>' + h(MAIN.sym.trim()) + '</span></label><button class="btn s d" data-a="curDel" data-code="' + h(c.code) + '" aria-label="Remove ' + h(c.code) + '">✕</button></div>').join('') + '</div>' : '<div class="sm mut">None yet. Add one to keep a wallet or record income in it.</div>') +
+      '<div class="bar" style="margin:10px 0 0"><button class="btn" data-a="curAdd">+ Add currency</button></div><div class="hint">The rate is used for net worth, as the default in forms, and for foreign income that is still in a wallet.</div>');
   }
-  if (owner && admin) x += card('Backup Center', '<div class="menu">' + (conf && a ? '<button class="btn" data-a="bkNow">☁️ Back up to Google Drive now</button><button class="btn" data-a="bkList">🗂 Backups in Google Drive — restore</button>' : '') + '<button class="btn" data-a="bkFile">⬇️ Download a backup file</button><button class="btn" data-a="bkRestoreFile">⬆️ Restore from a backup file</button><button class="btn" data-a="csv">📄 Export entries for Excel (CSV)</button></div>' +
-    (conf && a ? '<div class="hint">A backup is also made automatically every day (30 kept) and every month (12 kept) in the folder “Daily Hishab Backups” in your Drive.</div>' : '')) +
+  // Backup Center: closed every time Settings is opened — one line says how the book is kept safe; "Open" shows the tools
+  if (owner && admin) {
+    const drive = !!(conf && a), last = local('lastBackupDay'), keep = sync.dailyKeep();
+    const bki = (act, icon, tone, t, d) => '<button class="bki" data-a="' + act + '">' + ico(icon, tone) + '<span class="m"><b>' + t + '</b><small>' + d + '</small></span>' + ic('chev', 15, 2.2) + '</button>';
+    x += card('Backup Center', '<button class="acsel" data-a="bkOpen" aria-expanded="' + bkOpen + '">' + ico('shield', drive ? 'g' : 'o') + '<span class="m"><b>' + (drive ? 'Daily automatic backup' : 'No automatic backup') + '</b><small>' + (drive ? 'Last: ' + (last ? (last === today() ? 'today' : niceDate(last)) : 'not yet') + ' · newest ' + keep + ' kept' : 'Connect Google Drive, or save a file') + '</small></span><span class="chg">' + (bkOpen ? 'Close' : 'Open') + ic('chev', 14, 2.4) + '</span></button>' +
+      (bkOpen ? '<div class="bkc">' + (drive ? '<div class="fl">In Google Drive</div><div class="bkl">' + bki('bkNow', 'cloud', 'bl', 'Back up now', 'Save a copy in your Drive this minute') + bki('bkList', 'history', 'vi', 'Restore from Google Drive', 'Go back to one of the saved backups') + '</div>' : '') +
+        '<div class="fl">As a file</div><div class="bkl">' + bki('bkFile', 'down', 'g', 'Download a backup file', 'The whole book in one file, kept by you') + bki('bkRestoreFile', 'up', 'o', 'Restore from a backup file', 'Replace the book with a file you saved') + bki('csv', 'sheet', 'n', 'Export entries for Excel', 'All entries as a CSV file') + '</div>' +
+        '<div class="hint">' + (drive ? 'One backup is made automatically every day in the folder “Daily Hishab Backups” in your Drive. The newest ' + keep + ' are kept: when a new one is saved, the oldest is deleted. Backups you make yourself with “Back up now” are kept apart (the newest 30).' : 'Automatic daily backups need Google Drive (see “Google Drive sync” above). Until then, download a backup file from time to time and keep it somewhere safe.') + '</div></div>' : '')) +
     card('Move from the old Daily Hishab (v3)', '<p class="sm mut" style="margin-bottom:10px">Bring your accounts, entries, people, shopping list and EMI plans from the old Google Sheet book.</p><button class="btn" data-a="importV3">Import an old book…</button>');
+  }
   x += card('App', '<div class="menu">' + (globalThis.dhInstall ? '<button class="btn" data-a="install">📲 Install the app on this device</button>' : '') + '<a class="btn" href="' + h(CFG().PRIVACY_URL || 'privacy.html') + '" target="_blank" rel="noopener">Privacy Policy</a><a class="btn" href="about.html" target="_blank" rel="noopener">About Daily Hishab</a></div><div class="hint">Version ' + h(CFG().VERSION || '1.0') + '</div>');
   return x + '<div class="menu" style="margin-bottom:20px">' + (conf && a ? '<button class="btn d" data-a="logout">Logout</button>' : '<button class="btn d" data-a="erase">Erase the book from this device</button>') + '</div>';
 } };
@@ -60,7 +71,8 @@ acts.delPhoto = async () => { if (!(await ask('Remove your profile picture?', 'R
 // ---- appearance (this device)
 // the list of themes and the code that applies one are in js/theme.js (it runs before the first paint)
 const THEMES = () => window.DH_THEMES || [], THEME_GROUPS = ['One colour', 'Gradient', 'Colour set'], theme = () => (window.dhThemeNow ? window.dhThemeNow() : 'green');
-let themeOpen = false;
+let themeOpen = false, bkOpen = false;
+acts.bkOpen = () => { bkOpen = !bkOpen; render(); };
 acts.themeOpen = () => { themeOpen = !themeOpen; render(); };
 acts.theme = el => { if (window.dhTheme) window.dhTheme(el.dataset.t); render(); };
 acts.setName = () => { const u = Acc.me(); form({ title: 'Your name', values: { name: u.name }, focus: 'name', fields: [{ k: 'name', label: 'Name', req: true }], onSubmit: (v, F) => { const r = A.saveUser(Object.assign({}, u, { name: v.name })); if (r.error) return r.error; Acc.startSession(r.user); F.close(); toast('Saved ✓'); } }); };
@@ -102,9 +114,23 @@ acts.userMenu = el => { const u = get('usr', el.dataset.id); if (!u) return; con
   menu(u.name, items); };
 
 // ---- currencies
+function curB(sym, cls) { return '<i class="cur' + (cls || '') + (sym.length > 1 ? ' w' : '') + '">' + h(sym) + '</i>'; }      // a currency's sign in a round badge
+// The main currency. Picking one changes the sign and the name only: no amount is converted.
+const CUR_LIST = [['BDT', '৳', 'Bangladeshi Taka'], ['USD', '$', 'US Dollar'], ['EUR', '€', 'Euro'], ['GBP', '£', 'British Pound'], ['INR', '₹', 'Indian Rupee'], ['PKR', 'Rs', 'Pakistani Rupee'], ['NPR', 'रू', 'Nepalese Rupee'], ['LKR', 'Rs', 'Sri Lankan Rupee'], ['SAR', 'SAR', 'Saudi Riyal'], ['AED', 'AED', 'UAE Dirham'], ['QAR', 'QAR', 'Qatari Riyal'], ['KWD', 'KD', 'Kuwaiti Dinar'], ['OMR', 'OMR', 'Omani Rial'], ['BHD', 'BD', 'Bahraini Dinar'], ['MYR', 'RM', 'Malaysian Ringgit'], ['SGD', 'S$', 'Singapore Dollar'], ['CAD', 'C$', 'Canadian Dollar'], ['AUD', 'A$', 'Australian Dollar'], ['JPY', '¥', 'Japanese Yen'], ['CNY', 'CN¥', 'Chinese Yuan']];
+async function setMainCur(m) {
+  if (m.code === MAIN.code && m.symbol === MAIN.sym.trim()) return true;
+  if (!(await ask('Make ' + m.name + ' (' + m.symbol + ') the main currency?\nNo amount is converted: ' + MAIN.sym + '500 will simply read ' + m.symbol + (/[A-Za-z]$/.test(m.symbol) ? ' ' : '') + '500. Only the sign changes.' + (currencies(S.B).length ? '\nAfterwards, set the rates of your other currencies in ' + m.name + '.' : ''), 'Change'))) return false;
+  const r = A.saveMainCurrency(m); toast(r.error || 'Main currency: ' + m.name + ' ✓', !!r.error); return !r.error;
+}
+acts.mainCur = () => choose({ title: 'Main currency', ph: 'Search a currency', cur: MAIN.code, search: true,
+  items: () => { const L = CUR_LIST.slice(); if (!L.some(c => c[0] === MAIN.code)) L.unshift([MAIN.code, MAIN.sym.trim(), MAIN.name]); return L.map(c => ({ id: c[0], label: c[2], sub: c[0] + (c[0] === 'BDT' ? ' · the default' : ''), ico: curB(c[1], ' sm') })); },
+  add: { label: '+ Another currency', fn: (text, done) => form({ title: 'Another currency', values: { code: /^[A-Za-z]{3}$/.test(text) ? text.toUpperCase() : '', symbol: '', name: /^[A-Za-z]{3}$/.test(text) ? '' : text }, focus: 'code',
+    fields: [{ k: 'code', label: 'Code (3 letters)', half: true, req: true, ph: 'THB', max: 3 }, { k: 'symbol', label: 'Sign', half: true, ph: '฿', max: 4 }, { k: 'name', label: 'Name', ph: 'Thai Baht' }],
+    onSubmit: async (v, F) => { const code = String(v.code || '').toUpperCase().trim(); if (!/^[A-Z]{3}$/.test(code)) return 'The code is 3 letters, like THB'; F.close(); if (await setMainCur({ code, symbol: String(v.symbol || '').trim() || code, name: String(v.name || '').trim() || code })) done('*'); } }) },
+  onPick: id => { const c = CUR_LIST.find(x => x[0] === id); if (c) setMainCur({ code: c[0], symbol: c[1], name: c[2] }); } });
 inputs.curRate = el => { const c = currencies(S.B).map(x => (x.code === el.dataset.code ? Object.assign({}, x, { rate: parseAmount(el.value) }) : x)), r = A.saveCurrencies(c); toast(r.error || 'Rate saved ✓', !!r.error); if (r.error) render(); };
 acts.curDel = async el => { if (!(await ask('Remove ' + el.dataset.code + '?', 'Remove', true))) return; const r = A.saveCurrencies(currencies(S.B).filter(x => x.code !== el.dataset.code)); toast(r.error || 'Removed', !!r.error); };
-acts.curAdd = () => ads.gate('currency', () => form({ title: 'Add currency', values: { code: '', symbol: '', name: '', rate: '' }, focus: 'code', fields: [{ k: 'code', label: 'Code (3 letters)', half: true, req: true, ph: 'EUR', max: 3 }, { k: 'symbol', label: 'Symbol', half: true, ph: '€' }, { k: 'name', label: 'Name', ph: 'Euro' }, { k: 'rate', label: '1 unit = ৳', type: 'num', req: true }],
+acts.curAdd = () => ads.gate('currency', () => form({ title: 'Add currency', values: { code: '', symbol: '', name: '', rate: '' }, focus: 'code', fields: [{ k: 'code', label: 'Code (3 letters)', half: true, req: true, ph: 'EUR', max: 3 }, { k: 'symbol', label: 'Symbol', half: true, ph: '€' }, { k: 'name', label: 'Name', ph: 'Euro' }, { k: 'rate', label: '1 unit = ' + MAIN.sym.trim(), type: 'num', req: true }],
   onSubmit: (v, F) => { const r = A.saveCurrencies(currencies(S.B).concat([v])); if (r.error) return r.error; F.close(); toast('Currency added ✓'); } }));
 
 // ---- backups

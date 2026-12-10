@@ -18,16 +18,28 @@ export function uid(prefix = 'X') {
   return prefix + t.toString(36).toUpperCase() + Math.floor(Math.random() * 1296).toString(36).toUpperCase().padStart(2, '0');
 }
 
-// ৳ with Bangladeshi grouping: ৳1,20,000.50
-export function money(x, sym = '৳') {
-  const n = r2(x), s = Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-  return (n < 0 ? '−' : '') + sym + s;
+// The main currency of the book: every amount is in it unless an account says otherwise. Bangladeshi Taka unless the
+// owner chose another one (Settings → Currencies). Inside the book the main currency is still written 'BDT', as it
+// always was — only what is shown (the sign, the code, how thousands are grouped) comes from here. Changing it does
+// not convert any amount. setMain() is called with the book's setting whenever the book is loaded or changes.
+export const MAIN = { code: 'BDT', sym: '৳', name: 'Bangladeshi Taka', lakh: true };
+const LAKH = ['BDT', 'INR', 'PKR', 'NPR', 'LKR'];                 // written 1,20,000 — the others 120,000
+export function setMain(m) {
+  const code = String((m && m.code) || 'BDT').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || 'BDT';
+  let sym = String((m && m.symbol) || (code === 'BDT' ? '৳' : code)).replace(/[<>&"'\\\s]/g, '').slice(0, 4) || code;
+  if (/[A-Za-z]$/.test(sym)) sym += '\u00a0';                    // "AED 1,200", not "AED1,200"
+  MAIN.code = code; MAIN.sym = sym; MAIN.name = String((m && m.name) || (code === 'BDT' ? 'Bangladeshi Taka' : code)).slice(0, 40); MAIN.lakh = LAKH.indexOf(code) >= 0;
+}
+// ৳1,20,000.50 (or $120,000.50 …)
+export function money(x, sym) {
+  const n = r2(x), s = Math.abs(n).toLocaleString(MAIN.lakh ? 'en-IN' : 'en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  return (n < 0 ? '−' : '') + (sym === undefined ? MAIN.sym : sym) + s;
 }
 export function units(x, sym) { return (num(x) < 0 ? '−' : '') + sym + Math.abs(r2(x)).toLocaleString('en-US', { maximumFractionDigits: 2 }); }
 
 // "১২৩.৫০" or "1,200" typed on a phone keypad → 1200
 export function parseAmount(v) {
-  const s = String(v == null ? '' : v).replace(/[০-৯]/g, d => '০১২৩৪৫৬৭৮৯'.indexOf(d)).replace(/[,\s৳$]/g, '');
+  const s = String(v == null ? '' : v).replace(/[০-৯]/g, d => '০১২৩৪৫৬৭৮৯'.indexOf(d)).replace(/[,\s\u00a0৳$€£¥₹]/g, '').split(MAIN.sym.trim()).join('');
   return num(s);
 }
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

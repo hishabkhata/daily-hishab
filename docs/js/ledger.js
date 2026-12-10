@@ -11,7 +11,7 @@
 //   net   settlement: amount netted off   ·   principal: deposit withdrawal
 //   kind  'fee' (service fee of entry `link`) | 'emi' (card interest / processing fee)
 //   st    '' live | 'R' reversed | 'X' replaced by an edit
-import { num, r2, lc, byDateDesc, byDateAsc } from './util.js';
+import { num, r2, lc, byDateDesc, byDateAsc, MAIN } from './util.js';
 
 export const INCOME_TYPES = ['income', 'profit_received', 'fdr_interest'];
 export const EXPENSE_TYPES = ['expense', 'credit_purchase'];
@@ -41,7 +41,7 @@ const PERSON_MAP = {
 export const isLive = t => !!t && !t.d && t.st !== 'R' && t.st !== 'X';
 export const currencies = B => (B.set.currencies && Array.isArray(B.set.currencies.v) ? B.set.currencies.v : []);
 export function rateOf(B, cur) { if (!cur || cur === 'BDT') return 1; const c = currencies(B).find(x => x.code === cur); return c ? num(c.rate) : 0; }
-export function symOf(B, cur) { if (!cur || cur === 'BDT') return '৳'; const c = currencies(B).find(x => x.code === cur); return c ? c.symbol : cur + ' '; }
+export function symOf(B, cur) { if (!cur || cur === 'BDT') return MAIN.sym; const c = currencies(B).find(x => x.code === cur); return c ? c.symbol : cur + ' '; }
 export const accCur = (B, id) => { const a = B.acc[id]; return (a && String(a.cur || 'BDT').toUpperCase()) || 'BDT'; };
 
 // What an entry does to accounts: [[accountId, change in the account's own currency], …]

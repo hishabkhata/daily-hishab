@@ -1,6 +1,7 @@
 // Daily Hishab — what stands before the Dashboard: welcome, first set-up, the PIN, joining as staff, plan screens.
 // route() looks at the device and shows the one screen that is needed — or the app itself.
-import { list, get, hasBook, local, flush, wipe } from './store.js';
+import { list, get, hasBook, local, flush, wipe, setting } from './store.js';
+import { setMain } from './util.js';
 import * as A from './actions.js';
 import * as Acc from './account.js';
 import * as sync from './sync.js';
@@ -17,7 +18,7 @@ function show(html) { $('#splash').hidden = true; $('#app').hidden = true; close
 function err(m) { const e = gate().querySelector('.gerr'); if (e) e.textContent = m || ''; }
 function enterApp() {
   $('#splash').hidden = true; gate().hidden = true; gate().innerHTML = ''; $('#app').hidden = false;
-  paintMe(Acc.me()); if (pages.dashboard && pages.dashboard.leave) pages.dashboard.leave();      // balances start hidden every time the app is opened or unlocked
+  setMain(setting('mainCur')); paintMe(Acc.me()); if (pages.dashboard && pages.dashboard.leave) pages.dashboard.leave();      // balances start hidden every time the app is opened or unlocked
   if (!started) { started = true; initHistory(); }
   A.emiSync();
   showPage('dashboard', null, true); ads.zone('dashboard');

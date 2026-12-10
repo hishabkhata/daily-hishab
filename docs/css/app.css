@@ -317,3 +317,37 @@ button.in.sel.ph{color:var(--t3)}
 }
 #top .srch .x{display:none}#top.searching .srch .x,.srch input:not(:placeholder-shown)+.x{display:block}
 input[type=search]::-webkit-search-cancel-button{display:none}
+
+/* ---- build 9 ---- */
+/* a card with a head line: the title and what it is at the left, the total at the right */
+.card.bk{padding-top:13px}
+.bkh{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding-bottom:11px;margin-bottom:12px;border-bottom:1px solid var(--bl)}
+.bkh>span{min-width:0;display:block}.bkh b{display:block;font-size:14.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bkh small{display:block;font-size:11.5px;color:var(--t2);margin-top:1px}
+.bkh .bkt{text-align:right;flex:none}.bkh .bkt small{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--t3);margin:0 0 1px}.bkh .bkt b{font-size:17px;font-variant-numeric:tabular-nums}
+/* a breakdown: one bar cut into the categories, then a line for each */
+.bd.bx{margin:0}
+.stk{display:flex;gap:2px;height:12px;border-radius:6px;overflow:hidden;margin-bottom:8px;background:var(--bl)}.stk i{display:block;min-width:3px;flex:1 1 0}
+.bxr{display:flex;align-items:center;gap:9px;padding:8px 0;border-bottom:1px solid var(--bl);font-size:13px;min-width:0}.bxr:last-child{border-bottom:0;padding-bottom:0}
+.bxr>i{width:10px;height:10px;border-radius:3px;flex:none}
+.bxr .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.bxr .p{flex:none;min-width:38px;text-align:center;font-size:11px;font-weight:700;color:var(--t2);background:var(--sa);border-radius:9px;padding:2px 6px;font-variant-numeric:tabular-nums}
+.bxr b{flex:none;min-width:76px;text-align:right;font-variant-numeric:tabular-nums}
+.card.bk .rows .row.tx .x{margin-top:5px}
+/* Settings: a currency's sign in a round badge; the list of other currencies; the Backup Center */
+.cur{width:40px;height:40px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;background:var(--pl);color:var(--ph);font-style:normal;font-weight:700;font-size:17px;line-height:1;overflow:hidden;white-space:nowrap}
+.cur{font-size:21px}.cur.w{font-size:12.5px;letter-spacing:-.02em}.cur.sm{width:32px;height:32px;font-size:17px}.cur.sm.w{font-size:10.5px}
+.curs{border:1px solid var(--bl);border-radius:12px;overflow:hidden}
+.curr{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid var(--bl);min-width:0}.curr:last-child{border-bottom:0}
+.curr .m{flex:1;min-width:0}.curr .m b{display:block;font-size:13.5px}.curr .m small{display:block;font-size:11.5px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.curr label{display:flex;align-items:center;gap:6px;flex:none;font-size:11.5px;color:var(--t2);white-space:nowrap}.curr label .in{width:78px;height:36px;text-align:right;padding:0 8px}
+.bkc{margin-top:4px}.bkc .fl{margin-top:14px}
+.bkl{border:1px solid var(--bl);border-radius:12px;overflow:hidden}
+.bki{display:flex;align-items:center;gap:11px;width:100%;border:0;border-bottom:1px solid var(--bl);background:var(--sf);padding:10px 10px 10px 11px;text-align:left;min-width:0;color:var(--tx)}.bki:last-child{border-bottom:0}
+.bki:hover{background:var(--sa)}.bki:active{background:var(--bl)}
+.bki .ico{width:36px;height:36px;border-radius:11px;flex:none}.bki .m{flex:1;min-width:0}.bki b{display:block;font-size:13.5px;font-weight:600}.bki small{display:block;font-size:11.5px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bki>svg{color:var(--t3);flex:none;transform:rotate(-90deg)}
+.cl .it .cur{margin-right:2px}
+@media(max-width:420px){.curr label span:first-child{display:none}.curr label .in{width:70px}}
+.fl.fl2{display:flex;justify-content:space-between;gap:10px}.fl.fl2 span:last-child{font-weight:500;color:var(--t3)}
+.kw:has(>.card.bk){margin-bottom:14px}.kw>.card.bk{margin-bottom:0}
+.bxr.adj{color:var(--t2);font-size:12.5px}.bxr.adj>i{background:none;border:1.5px dashed var(--t3)}.bxr.adj .n{font-weight:400}

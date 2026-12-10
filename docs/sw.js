@@ -1,6 +1,6 @@
 /* Daily Hishab — offline support. The whole app is stored on the device at install, so it opens instantly and
    works with no connection. >>> Raise BUILD every time you upload changed files (also after editing config.js). <<< */
-const VERSION = '1.0', BUILD = 8;            // the app stays "1.0"; BUILD is the upload counter — raise it on every upload
+const VERSION = '1.0', BUILD = 9;            // the app stays "1.0"; BUILD is the upload counter — raise it on every upload
 const CACHE = 'dhapp-' + VERSION + '-' + BUILD;
 const FILES = ['./', 'index.html', 'config.js', 'manifest.webmanifest', 'css/app.css',
   'js/theme.js', 'js/app.js', 'js/util.js', 'js/store.js', 'js/ledger.js', 'js/cards.js', 'js/tax.js', 'js/taxreport.js', 'js/actions.js', 'js/sync.js', 'js/account.js', 'js/ads.js',
