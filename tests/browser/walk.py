@@ -28,7 +28,7 @@ def run(p, width, height, mobile):
         if compact:
             if page in ('dashboard', 'shopping', 'entries'): pg.click('#tabs [data-nav=%s]' % page)
             else:
-                name = {'accounts':'Accounts','income':'Income','expense':'Expense','payments':'Payments','people':'People','investments':'Investments','projects':'Projects','reports':'Reports','tax':'Income Tax','categories':'Categories','settings':'Settings'}[page]
+                name = {'accounts':'Accounts','income':'Income','expense':'Expense','payments':'Payments','people':'Debts & Credits','investments':'Investments','projects':'Projects','reports':'Reports','tax':'Income Tax','categories':'Categories','settings':'Settings'}[page]
                 pg.click('#tabs [data-a=more]'); pg.locator('.menu .btn', has_text=re.compile(r'(^|\s)' + name + '$')).click()
         else: pg.click('#snav [data-nav=%s]' % page)
         pg.wait_for_timeout(120)
@@ -62,7 +62,7 @@ def run(p, width, height, mobile):
         ok(all(xs[i]['x'] + xs[i]['width'] <= xs[i + 1]['x'] + 0.5 for i in range(2)) and xs[2]['x'] + xs[2]['width'] <= width, tag + ': in that order, nothing overlapping or cut off')
         ok([b.strip() for b in pg.locator('#tabs button:not(.plus)').all_inner_texts()] == ['Home', 'Shopping', 'Entries', 'More'], tag + ': the bottom menu is Home · Shopping · + · Entries · More')
         pg.click('#top .hme'); ok(pg.text_content('#title') == 'Settings', tag + ': the profile circle opens Settings')
-        ok(pg.is_visible('.hbrand img') and pg.inner_text('.hbrand').strip() == 'Daily Hishab' and pg.is_visible('#top #hAv') and pg.inner_text('#hAv') == 'R' and not pg.is_visible('#top .hme'), tag + ': on other pages the header shows the logo, "Daily Hishab" and the profile circle at the right')
+        ok(pg.is_visible('.hbrand img') and pg.inner_text('.hbrand').strip() == 'Settings' and pg.is_visible('#top #hAv') and pg.inner_text('#hAv') == 'R' and not pg.is_visible('#top .hme'), tag + ': on other pages the header shows the logo with the page’s name beside it (Settings) and the profile circle at the right')
         xs = [pg.locator(s).bounding_box() for s in ['.hbrand', '#top [data-a=searchOpen]', '#top #sync', '#top #hAv']]
         ok(all(xs[i]['x'] + xs[i]['width'] <= xs[i + 1]['x'] + 0.5 for i in range(3)) and xs[3]['x'] + xs[3]['width'] <= width, tag + ': in that order, nothing overlapping or cut off')
         pg.click('.hbrand'); ok(pg.text_content('#title') == 'Dashboard', tag + ': the logo goes Home')
@@ -194,7 +194,17 @@ def run(p, width, height, mobile):
     pg.click('[data-a=shopHist]'); pg.wait_for_timeout(120); txt = pg.inner_text('.layer:last-child .sh-b'); ok('Food › Chal' in txt and 'Miniket, 5 kg bag' in txt, tag + ': Shopping history shows the item with its sub-category and its note')
     pg.click('.layer:last-child .row:has-text("Rice")'); pg.wait_for_timeout(120); ok('Miniket, 5 kg bag' in pg.inner_text('.layer:last-child .sh-b'), tag + ': the note is kept on the expense entry'); pg.click('.layer:last-child .xbtn'); pg.click('.layer:last-child .xbtn'); pg.wait_for_timeout(80)
     nav('people'); ok('3,350.5' in pg.inner_text('#main'), tag + ': Karim Store is now owed ৳3,350.5 (2,000 + 1,350.5)')
+    # Debts & Credits: + Person at the left and the search at the right; tabs All · Debts · Credits; then everyone
+    ok(pg.text_content('#title') == 'Debts & Credits', tag + ': the page is named Debts & Credits')
+    b1 = pg.locator('#main [data-a=addPerson]').bounding_box(); b2 = pg.locator('#main .find').bounding_box()
+    ok(b1['x'] + b1['width'] <= b2['x'] and abs((b1['y'] + b1['height'] / 2) - (b2['y'] + b2['height'] / 2)) < 6 and b2['x'] + b2['width'] <= width and pg.locator('#main .find svg').count() == 1, tag + ': “+ Person” is at the left and the search box, with its icon, at the right of the same row')
+    ok([c.split(' · ')[0] for c in pg.locator('#main [data-a=pplTab]').all_inner_texts()] == ['All', 'Debts', 'Credits'] and pg.inner_text('#main [data-a=pplTab].on').startswith('All'), tag + ': three tabs — All, Debts, Credits')
+    pg.click('#main [data-a=pplTab][data-t=debts]'); ok(pg.locator('#main .row.tx.t-out:has-text("Karim Store")').count() == 1 and 'you owe' in pg.inner_text('#main .row.tx'), tag + ': someone you owe (Karim Store) is under Debts')
+    pg.click('#main [data-a=pplTab][data-t=credits]'); ok(pg.locator('#main .row.tx:has-text("Karim Store")').count() == 0 and pg.locator('#main .row:not(.tx):has-text("Karim Store")').count() == 1, tag + ': not under Credits — but still in the list of everyone below')
+    pg.click('#main [data-a=pplTab][data-t=all]'); pg.fill('#main [data-i=pplQ]', 'zzz'); pg.wait_for_timeout(80); ok(pg.locator('#main [data-a=party]').count() == 0, tag + ': the search narrows both lists')
+    pg.fill('#main [data-i=pplQ]', 'kar'); pg.wait_for_timeout(80); ok(pg.locator('#main [data-a=party]').count() == 2, tag + ': and finds by part of the name'); pg.fill('#main [data-i=pplQ]', ''); pg.wait_for_timeout(80); noscroll('Debts & Credits')
     pg.click('[data-a=party]'); pg.wait_for_timeout(120); ok(pg.locator('.layer:last-child .sh-b .row').count() == 3, tag + ': the party statement lists the 3 purchases'); shot('08-party')
+    k0 = pg.locator('.layer:last-child .sh-b .row.tx').first; ok(pg.locator('.layer:last-child .sh-b .row.tx').count() == 3 and k0.locator('.a small.dt').count() == 1 and 'you owe' in k0.locator('.x').inner_text(), tag + ': হিসাবের খাতা rows are in the Entries style — details at the left, the amount and date at the right, the balance after each')
     pg.click('.layer:last-child [data-a=addEntry][data-type=make_payment]'); pg.wait_for_timeout(120)
     ok('you owe' in pg.inner_text('.layer:last-child [data-f=pinfo]'), tag + ': the payment form shows where you stand with the person')
     fill('amount', '350.5'); pick('acc', 'Cash'); save(); pg.wait_for_timeout(120)
@@ -214,7 +224,9 @@ def run(p, width, height, mobile):
     for page in ['income', 'payments', 'accounts', 'people', 'investments', 'projects', 'reports', 'tax', 'categories', 'settings', 'entries']:
         nav(page); noscroll(page)
     nav('reports'); pg.click('[data-a=report][data-id=pnl]'); pg.wait_for_timeout(100); ok('Net profit / loss' in pg.inner_text('.layer:last-child'), tag + ': the Profit & Loss report opens'); shot('09-report'); pg.click('.layer:last-child .xbtn')
-    pg.click('[data-a=report][data-id=bs]'); ok('Total assets' in pg.inner_text('.layer:last-child'), tag + ': the Balance Sheet opens'); pg.click('.layer:last-child .xbtn')
+    pg.click('[data-a=report][data-id=bs]'); ok('Total assets' in pg.inner_text('.layer:last-child') and pg.is_visible('.layer:last-child .total') and pg.locator('.layer:last-child .bd .prog').count() >= 1, tag + ': the Balance Sheet opens — the total first, then each line with its share'); pg.click('.layer:last-child .xbtn')
+    pg.click('[data-a=report][data-id=acc]'); ok(pg.locator('.layer:last-child .card.ac').count() >= 3 and pg.is_visible('.layer:last-child .sec:has-text("Cash, bank")'), tag + ': Account Balances lists the accounts in groups, as two-part cards'); pg.click('.layer:last-child .xbtn')
+    pg.click('[data-a=report][data-id=ps]'); ok(pg.locator('.layer:last-child .row.tx[data-a=party]').count() >= 1 and 'Credits' in pg.inner_text('.layer:last-child .two') and 'Debts' in pg.inner_text('.layer:last-child .two'), tag + ': Party Balances shows Credits and Debts, then each person in the Entries style'); pg.click('.layer:last-child .xbtn')
     nav('tax'); ok('Estimated tax payable' in pg.inner_text('#main') and 'Salary' in pg.inner_text('#main'), tag + ': Income Tax lists the salary and an estimate'); shot('10-tax')
     # the step-by-step tax report: it follows the return form; a source can be moved to another head; it can be downloaded
     pg.click('[data-a=taxReport]'); pg.wait_for_timeout(200); rep = pg.inner_text('.layer:last-child .trp')
@@ -282,6 +294,9 @@ def run(p, width, height, mobile):
     nav('entries'); pg.click('.chip[data-p=all]'); r0 = pg.locator('#main .row.tx').first; t = r0.locator('.t').bounding_box(); d = r0.locator('.d').bounding_box(); a = r0.locator('.a').bounding_box()
     ok(pg.locator('#main .row.tx .t .tag').count() == 0 and r0.locator('.a small.dt').count() == 1 and t['x'] + t['width'] <= a['x'] + 0.5 and d['y'] >= t['y'] + t['height'] - 1 and pg.locator('#main .row.tx .d svg').count() >= 1, tag + ': an entry row: what it was and the amount on the first line, category · account and the date under them; a card payment has a small card sign; no labels squeezed into the title')
     nav('accounts'); ys = [round(b.bounding_box()['y']) for b in pg.locator('.qa.sm .q').all()]; ok(len(ys) == 6 and len(set(ys)) == 1, tag + ': Accounts: the six actions are one line of small icons'); noscroll('Accounts')
+    ok(pg.locator('.card.bc[data-a=saving]').count() >= 2 and pg.locator('.card.bc[data-a=saving] .bh').first.is_visible() and pg.locator('.card.bc[data-a=saving] .bl:has-text("Deposited so far"), .card.bc[data-a=saving] .bl:has-text("Principal")').count() >= 2 and pg.locator('.card.bc[data-a=saving] .kn').count() == 0, tag + ': Deposits & FDR are cards — name on a strip, money at the left, terms at the right')
+    ok(pg.locator('.row.tx[data-a=loan]').count() >= 1 and pg.locator('.row.tx[data-a=loan] .a small.dt').count() >= 2 and 'left' in pg.locator('.row.tx[data-a=loan] .a').first.inner_text(), tag + ': Loans are rows in the Entries style')
+    pg.click('.card.bc[data-a=saving] >> nth=0'); pg.wait_for_timeout(100); ok('Principal' in pg.inner_text('.layer:last-child'), tag + ': a deposit card opens its page'); pg.click('.layer:last-child .xbtn')
     nav('investments'); ys = [round(b.bounding_box()['y']) for b in pg.locator('.qa.sm .q').all()]; ok(len(ys) == 4 and len(set(ys)) == 1, tag + ': Investments: its four actions too')
     nav('dashboard'); pg.click('.chip[data-p=all]'); ok(pg.locator('.k .s, .k .kn').count() == 0 and 'project profit' in pg.locator('.kw:has(.l:text-is("Income")) > .kn').inner_text(), tag + ': the note of the Income box is under the box, not inside it')
     nav('shopping'); ok(pg.locator('.si').count() == 2, tag + ': the imported shopping list has its 2 open items'); nav('projects'); ok('64,000' in pg.inner_text('#main'), tag + ': project Interior shows its profit of ৳64,000'); shot('17-projects')
@@ -333,7 +348,7 @@ def run(p, width, height, mobile):
     nav('payments'); pg.click('.chip[data-p=all]'); ok('Electricity bill' in pg.inner_text('#main') and 'Fan baki paid' in pg.inner_text('#main'), tag + ': both payments are still on the Payments page')
 
     # --- Back button
-    nav('people'); pg.go_back(); pg.wait_for_timeout(150); ok(pg.text_content('#title') != 'People', tag + ': Back leaves the page')
+    nav('people'); pg.go_back(); pg.wait_for_timeout(150); ok(pg.text_content('#title') != 'Debts & Credits', tag + ': Back leaves the page')
     open_add('Expense'); pg.go_back(); pg.wait_for_timeout(150); ok(pg.locator('#layers .layer').count() == 0, tag + ': Back closes an open form')
     b.close()
 

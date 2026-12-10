@@ -2,7 +2,7 @@
 
 A new Daily Hishab, written from scratch and numbered **version 1.0**. Below, "the old app" means v3.22. Same accounting, same look, far fewer parts.
 
-## Builds 5 to 7 — new look (December 2026)
+## Builds 5 to 8 — new look (December 2026)
 
 Nothing in the accounting changed; every figure is worked out as before. What changed is how the app looks and a few things on the screen.
 
@@ -21,10 +21,13 @@ Nothing in the accounting changed; every figure is worked out as before. What ch
 - **Accounts and Investments**: the row of buttons at the top is one line of small icons.
 - **Projects** has the period chips (it starts on *All*); the figures and each project's own page follow the chosen period.
 - **Income Tax → Tax report — step by step.** A report that follows the return for a natural person (IT-11GA2023) in eight steps: basic information; income by head (serials 1–11, with the Schedule 4 summary for business income); investment for rebate (Schedule 5); tax computation (serials 12–19); tax already paid (20–26); expenses of the year (IT-10BB2023); assets and liabilities at the end of the income year, with the check that net wealth adds up (IT-10B2023); and a list of what to do before submitting. Each income source is put under a head by its name and can be moved to another; a figure the app does not have is marked *fill in*. *Print / PDF* prints it; *Download* saves it as one `.html` file that opens in any browser. The figures are the same ones the Income Tax page shows (`taxCalc` in `docs/js/taxreport.js` serves both). It is an estimate, not tax advice.
-- **Phone:** the header has no + (the round + of the bottom menu adds an entry). The bottom menu is Home · Shopping · + · Entries · More; Accounts is under More.
+- **Phone:** the header shows the logo with the page's name beside it (the greeting on the Dashboard) and has no + (the round + of the bottom menu adds an entry). The bottom menu is Home · Shopping · + · Entries · More; Accounts is under More.
+- **Debts & Credits** (the page that was *People*). Top row: *+ Person* at the left, the search box at the right. Then the open balances under three tabs — *All*, *Debts* (you owe them), *Credits* (they owe you) — worked out from the balance with each one, the largest first; the three totals above them are the totals of those tabs. Under that, everyone by name, as before. A person's **হিসাবের খাতা** is in the Entries style, with the balance after each entry.
+- **Accounts:** *Loans* are rows in the Entries style (who and what at the left; what is left and the date at the right; a label when it is due or overdue). *Deposits & FDR* are cards — the name on a strip in the bank's colour, the money at the left, the terms at the right with a bar for how far it is to maturity, and under the card when it matures (or that it has matured) and about what it earns in a year.
+- **Reports → Balance Sheet / Net Worth, Account Balances, Party Balances, Receivable, Payable:** the total first; assets and liabilities each with their share of the whole; accounts in groups as the two-part cards; people as rows in the Entries style.
 - **Fixed:** *Show more* under a long list (more than 50 rows) opened the page menu instead of showing the rest.
 
-`config.js` is not changed in this build — keep your own filled-in copy. `sw.js` is already at `BUILD = 7`. Two new files: `docs/js/theme.js` and `docs/js/taxreport.js`.
+`config.js` is not changed in this build — keep your own filled-in copy. `sw.js` is already at `BUILD = 8`. Two new files: `docs/js/theme.js` and `docs/js/taxreport.js`.
 
 **The book now lives on the device.** It opens and saves at once, and works with no internet. One copy is kept as a file in the user's own Google Drive, which is how their other devices and their staff see the same book. The app's files are hosted on GitHub Pages.
 
@@ -137,7 +140,7 @@ Run from this folder: `npm test`, then `npm run serve` in one window and `npm ru
 | `tests/actions.test.mjs` | 7 passed | The same entries typed into the new app end at the old app's balances. The card bill against a case worked by hand (this month, next month, after paying, after overpaying, on the next statement day). The Expense tick box. |
 | `tests/core.test.mjs` | 12 passed | Two devices entering at the same time, a conflicting edit, a deletion, restore from a backup, roles, the Excel import, tax, EMI maths. |
 | `tests/registry.test.mjs` | 6 passed | The Registry inside an imitation of Apps Script: sign-in exchange, keys, the Pro stamp for staff, and that a row written by the v3 registry is Pro in the new app. |
-| `tests/browser/walk.py` | 514 passed | Real Chrome at phone size, a full PC window and a half-width window: set-up, the new header and Dashboard (balances hidden until “Tap for balance”, the account on the card, the shortcuts), profile picture, colour, category boxes that search and add, a note on a shopping item, the entry form, credit purchase, $ wallet, card bill and payment, the Expense tick box, payments counted as expenses (and a বাকি paid later not counted twice), fee as amount or percent, projects kept out of Income / Expense with their net profit counted as income, shopping and checkout, people, edit and reverse, reports, tax, staff PIN and roles, backup file, importing the old book (net worth equals the old app's), Back button, no sideways scroll on any page, no console errors, and the app with no internet. |
+| `tests/browser/walk.py` | 556 passed | Real Chrome at phone size, a full PC window and a half-width window: set-up, the new header and Dashboard (balances hidden until “Tap for balance”, the account on the card, the shortcuts), profile picture, colour, category boxes that search and add, a note on a shopping item, the entry form, credit purchase, $ wallet, card bill and payment, the Expense tick box, payments counted as expenses (and a বাকি paid later not counted twice), fee as amount or percent, projects kept out of Income / Expense with their net profit counted as income, shopping and checkout, people, edit and reverse, reports, tax, staff PIN and roles, backup file, importing the old book (net worth equals the old app's), Back button, no sideways scroll on any page, no console errors, and the app with no internet. |
 | `tests/browser/google.py` | 50 passed | Real Chrome against a **pretend Google**: sign-in, the book saved as one Drive file, Free-plan ads in each placement, upgrade with a key, backups and restore, a second device, entries from two devices at once, the hourly sign-in renewal, inviting staff, staff joining and following the owner's plan, removing staff, logout, Free only inside the Android app. |
 
 ### Before you sell — not verified here
