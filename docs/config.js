@@ -9,14 +9,14 @@ window.DH_CONFIG = {
   VERSION: '1.0',
 
   /* ---- Google sign-in and Drive sync ---- */
-  GOOGLE_CLIENT_ID: '',     // >>> SET <<< OAuth "Web application" client id, ends with .apps.googleusercontent.com
-  REGISTRY_URL: '',         // >>> SET <<< web-app URL of registry/Registry.gs (ends with /exec)
-  GOOGLE_API_KEY: '',       // >>> SET <<< only needed for staff: lets a staff phone open the book the owner shared
-  GOOGLE_APP_ID: '',        //             your Google Cloud project NUMBER (same purpose)
+  GOOGLE_CLIENT_ID: '322989658239-4t2i71d870sh1q22vmri0rag94g5qa04.apps.googleusercontent.com',     // >>> SET <<< OAuth "Web application" client id, ends with .apps.googleusercontent.com
+  REGISTRY_URL: 'https://script.google.com/macros/s/AKfycbxNWDMg99OxGId9pVgsWhO6w2uSFXvxu2vSBRBnFbpxQEcaXXosNQMDfcXlKnXuVqFq/exec',         // >>> SET <<< web-app URL of registry/Registry.gs (ends with /exec)
+  GOOGLE_API_KEY: 'AIzaSyDjU34cR0-XX1LztgaEk8MZ_NLQleBb3-A',       // >>> SET <<< only needed for staff: lets a staff phone open the book the owner shared
+  GOOGLE_APP_ID: '322989658239',        //             your Google Cloud project NUMBER (same purpose)
 
   /* ---- plans ---- */
   FREE_PLAN: true,          // false = a License Key is required to use the app
-  UPGRADE_HELP: '',         // >>> SET <<< shown in "Upgrade to Pro", e.g. 'Buy a License Key: WhatsApp 01XXXXXXXXX'
+  UPGRADE_HELP: 'Buy a License Key: WhatsApp 01303023053',         // >>> SET <<< shown in "Upgrade to Pro", e.g. 'Buy a License Key: WhatsApp 01XXXXXXXXX'
   PLAY_URL: '',             // >>> SET <<< your Play Store page
   PRIVACY_URL: 'privacy.html',
   ANDROID_PACKAGE: '',      // >>> SET <<< your Android Package ID, e.g. 'bd.dailyhishab.app' (so only YOUR app counts as "the app")
@@ -27,7 +27,7 @@ window.DH_CONFIG = {
                'test' labelled placeholders — use this first to see every placement
                'gpt'  real ads from Google Ad Manager: fill in the four ad unit paths ('/12345678/dailyhishab_banner') */
   ADS: {
-    provider: 'off',
+    provider: 'test',
     banner: '',                         // 320×50, bottom of the Dashboard
     native: '',                         // bottom of every other page
     interstitial: '',                   // full screen, after an entry is saved
