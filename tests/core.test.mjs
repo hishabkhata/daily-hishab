@@ -135,3 +135,18 @@ test('small things: splitting a discount to the poisha, Bengali digits, ৳ form
   assert.equal(money(120000), '৳1,20,000'); assert.equal(money(-1234.5), '−৳1,234.5');
   assert.equal(COLLS.length, 14);
 });
+test('NEW · the main currency: Bangladeshi Taka by default, another by choice — the sign changes, no amount does', async () => {
+  const { MAIN, setMain } = await import('../docs/js/util.js'), { setting } = await import('../docs/js/store.js'), { symOf, balances: bal } = await import('../docs/js/ledger.js');
+  assert.equal(MAIN.code, 'BDT'); assert.equal(MAIN.name, 'Bangladeshi Taka'); assert.equal(setting('mainCur'), undefined);
+  const before = JSON.stringify(bal(S.B, getD()));
+  assert.match(A.saveMainCurrency({ code: 'USD', symbol: '$', name: 'US Dollar' }).error, /other currencies/);      // USD is one of the book's other currencies
+  assert.match(A.saveMainCurrency({ code: 'pound' }).error, /3 letters/);
+  assert.equal(A.saveMainCurrency({ code: 'gbp', symbol: '£', name: 'British Pound' }).ok, true); setMain(setting('mainCur'));
+  assert.equal(money(120000), '£120,000'); assert.equal(money(-1234.5), '−£1,234.5'); assert.equal(symOf(S.B, 'BDT'), '£'); assert.equal(parseAmount('£1,200.50'), 1200.5);
+  assert.equal(JSON.stringify(bal(S.B, getD())), before);                                                          // not one amount moved
+  assert.match(A.saveCurrencies([{ code: 'GBP', symbol: '£', name: 'Pound', rate: 150 }]).error, /main currency/);
+  A.saveMainCurrency({ code: 'AED', symbol: 'AED', name: 'UAE Dirham' }); setMain(setting('mainCur')); assert.equal(money(2500), 'AED 2,500'); assert.equal(parseAmount('AED 2,500'), 2500);
+  A.saveMainCurrency({ code: 'INR', symbol: '₹', name: 'Indian Rupee' }); setMain(setting('mainCur')); assert.equal(money(120000), '₹1,20,000');
+  setMain({ code: 'X<b', symbol: '<i>"' }); assert.equal(/[<>"]/.test(MAIN.sym + MAIN.code), false);                 // nothing that could end up as markup
+  A.saveMainCurrency({ code: 'BDT', symbol: '৳', name: 'Bangladeshi Taka' }); setMain(setting('mainCur')); assert.equal(money(120000), '৳1,20,000'); assert.equal(MAIN.lakh, true);
+});

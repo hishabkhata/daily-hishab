@@ -2,7 +2,7 @@
 # Google's sign-in page, Drive and the Registry are replaced by the small simulator below (same requests and replies
 # as the real ones). This proves the app's own logic; it cannot prove real Google accounts — see README "Before you sell".
 # Run:  python3 tests/browser/google.py   (local server on docs/ at :8765)
-import sys, os, json, re, hashlib, time, urllib.parse
+import sys, os, json, re, hashlib, time, datetime, urllib.parse
 from playwright.sync_api import sync_playwright
 URL = os.environ.get('DH_URL', 'http://localhost:8765/')
 SHOTS = os.environ.get('DH_SHOTS', '')
@@ -152,14 +152,28 @@ with sync_playwright() as p:
     add_expense(A, 50, 'Pan'); A.wait_for_timeout(1300); ok(A.is_hidden('#adFull'), 'Pro: no ad after an entry')
 
     print('== Backups in Google Drive ==')
-    ok(len(backups()) == 1 and backups()[0]['props']['kind'] == 'monthly', 'the first sync of the month made an automatic backup'); folder = [f for f in G['files'].values() if f['props'].get('dh') == 'backups']
+    ok(len(backups()) == 1 and backups()[0]['props']['kind'] == 'daily', 'the first sync of the day made an automatic backup'); folder = [f for f in G['files'].values() if f['props'].get('dh') == 'backups']
     ok(len(folder) == 1 and backups()[0]['parents'] == [folder[0]['id']], 'it is in the folder "Daily Hishab Backups"')
-    more(A, 'Settings'); A.click('[data-a=bkNow]'); A.wait_for_selector('#toast :text("verified")'); ok(len(backups()) == 2, '"Back up now" saves and verifies a manual backup')
-    add_expense(A, 9000, 'Mistake'); A.click('#tabs [data-nav=dashboard]'); cash_wrong = kpi(A, 'Cash'); more(A, 'Settings'); A.click('[data-a=bkList]'); A.wait_for_selector('[data-a=bkRestore]'); shot(A, 'g05-backups')
+    more(A, 'Settings'); ok(A.locator('[data-a=bkNow]').count() == 0 and 'Daily automatic backup' in A.inner_text('[data-a=bkOpen]') and 'Last: today' in A.inner_text('[data-a=bkOpen]') and 'newest 30 kept' in A.inner_text('[data-a=bkOpen]'), 'the Backup Center is collapsed and says: once a day, last today, newest 30 kept')
+    ok('a few seconds after' in A.inner_text('#main .card:has-text("Google Drive sync")'), 'the Google Drive card says every entry is saved a few seconds after it is made')
+    A.click('[data-a=bkOpen]'); ok(A.locator('.bkc .bki').count() == 5, 'opened, it has the Drive tools and the file tools'); shot(A, 'g05a-backup-center')
+    A.click('[data-a=bkNow]'); A.wait_for_selector('#toast :text("verified")'); ok(len(backups()) == 2, '"Back up now" saves and verifies a manual backup')
+    add_expense(A, 9000, 'Mistake'); A.click('#tabs [data-nav=dashboard]'); cash_wrong = kpi(A, 'Cash'); more(A, 'Settings'); A.click('[data-a=bkOpen]'); A.click('[data-a=bkList]'); A.wait_for_selector('[data-a=bkRestore]'); shot(A, 'g05-backups')
     A.click('[data-a=bkRestore] >> nth=0'); A.fill('.layer:last-child [data-k=w]', 'yes'); A.click('.layer:last-child [data-go]'); ok('RESTORE' in A.inner_text('.layer:last-child .ferr'), 'restore needs the word RESTORE typed')
     A.fill('.layer:last-child [data-k=w]', 'restore'); A.click('.layer:last-child [data-go]'); A.wait_for_selector('#toast :text("Restored")')
     A.click('.layer:last-child .xbtn'); A.click('#tabs [data-nav=dashboard]'); ok(kpi(A, 'Cash') == cash_wrong + 9000, 'after restore the mistaken ৳9,000 entry is gone')
     ok(any(f['props']['kind'] == 'auto' for f in backups()), 'a safety backup of the data before the restore was kept'); wait_synced(A)
+    # one automatic backup a day, the newest 30 kept: a new one pushes the oldest out
+    for f in backups():
+        if f['props']['kind'] == 'daily': f['deleted'] = True
+    fold = [f for f in G['files'].values() if f['props'].get('dh') == 'backups'][0]['id']; bid = books()[0]['props'].get('book', ''); other = len(backups())
+    for i in range(30):
+        day = (datetime.date(2026, 1, 1) + datetime.timedelta(days=i)).isoformat(); fid = 'old%02dxxxxxxxxxxxxxxxxxxxxxxx' % i
+        G['files'][fid] = {'id': fid, 'name': 'Daily Hishab backup — %s (Daily).json' % day, 'mime': 'application/json', 'props': {'dh': 'backup', 'kind': 'daily', 'book': bid, 'day': day}, 'parents': [fold], 'owner': sub_of('owner@gmail.com'), 'perms': {}, 'content': '{}', 'mtime': day + 'T10:00:00.000Z', 'ctime': day + 'T10:00:00.000Z'}
+    A.evaluate("import('./js/store.js').then(s => s.setLocal('lastBackupDay', '2026-01-30'))"); A.wait_for_timeout(200); sync(A); A.wait_for_timeout(900)
+    daily = sorted(f['props']['day'] for f in backups() if f['props']['kind'] == 'daily')
+    ok(len(daily) == 30 and daily[0] == '2026-01-02' and daily[-1] == time.strftime('%Y-%m-%d'), 'a new day: one new automatic backup, the newest 30 are kept and the oldest one is deleted')
+    ok(len(backups()) == other + 30 and G['files']['old00xxxxxxxxxxxxxxxxxxxxxxx'].get('deleted'), 'manual and safety backups are not touched by that')
 
     print('== Second device, same Google account ==')
     B = device(b, width=1280); sign_in(B, 'owner@gmail.com'); B.wait_for_selector('#gUnlock')
