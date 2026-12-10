@@ -97,6 +97,7 @@ button.k:hover,.card.tap:hover{box-shadow:var(--sh2)}button.k:active,.card.tap:a
 .card{background:var(--sf);border-radius:var(--r);box-shadow:var(--sh);padding:14px;margin-bottom:14px;min-width:0}
 .card.tap{cursor:pointer;border:0;text-align:left;width:100%;display:block;margin:0}
 .card.rev{opacity:.6}
+.stack{display:grid;gap:8px;margin-bottom:14px}
 /* an account: the name on a light tint of its own colour at the left, the amount at the right */
 .card.tap.ac{display:flex;align-items:stretch;padding:0;overflow:hidden;min-height:68px}
 .ac .an{flex:1.3;min-width:0;display:flex;align-items:center;gap:10px;padding:11px 12px;background:var(--sa);background:color-mix(in srgb,var(--c) 10%,#fff)}
@@ -131,7 +132,7 @@ button.k:hover,.card.tap:hover{box-shadow:var(--sh2)}button.k:active,.card.tap:a
 /* an entry is in two parts: the details at the left; the amount and the date in their own panel at the right */
 .row.tx,.row.tx:last-child{align-items:stretch;gap:0;padding:0;border:1px solid var(--bl);border-radius:12px;margin-bottom:8px;overflow:hidden;background:var(--sf)}
 .row.tx:last-child{margin-bottom:0}
-.row.tx .ico{margin:10px 0 10px 10px;align-self:flex-start}
+.row.tx .ico,.row.tx .av{margin:10px 0 10px 10px;align-self:flex-start}
 .row.tx .m{padding:9px 10px;align-self:center}
 .row.tx .t{font-size:14px}.row.tx .d{margin-top:2px}
 .row .d svg,.tag svg{display:inline-block;vertical-align:-1.5px;margin-right:3px}
@@ -191,6 +192,10 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;co
 .q:active .qi{transform:scale(.93)}.q:hover .qi{transform:translateY(-1px)}
 .qa.sm{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;padding:10px 4px 4px;margin-bottom:12px;max-width:560px}
 .qa.sm .q{gap:5px;font-size:11px;padding:2px 1px 6px}.qa.sm .q .qi{width:42px;height:42px;border-radius:14px}
+/* a search box with its icon, at the right of a page's top row */
+.find{position:relative;flex:1;max-width:280px;margin-left:auto;display:block}
+.find svg{position:absolute;left:12px;top:50%;margin-top:-8.5px;color:var(--t3);pointer-events:none}
+.find .in{padding-left:36px;border-radius:21px;height:40px}
 .strip{display:flex;align-items:center;gap:10px;width:100%;border:0;text-align:left;background:var(--sf);border-radius:14px;box-shadow:var(--sh);padding:10px 12px;margin-bottom:14px;font-size:13px}
 .strip .m{flex:1;min-width:0}.strip .go{color:var(--t3)}
 /* Balances on the Dashboard: a lightly coloured card — just its heading while hidden, the boxes inside it while shown */
@@ -282,10 +287,10 @@ button.in.sel.ph{color:var(--t3)}
 .tst{background:#0F1B2D;color:#fff;border-radius:12px;padding:10px 16px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.25);animation:in .15s}.tst.e{background:#991B1B}
 @media print{#side,#top,#tabs,#adz,#toast,.sh-h .xbtn,.sh-f,.noprint{display:none!important}html,body{height:auto!important;overflow:visible!important}.layer{position:static;background:none;display:block}.layer:not(:last-child){display:none}.sheet{display:block;width:100%;max-width:none;height:auto;animation:none}.sh-h{border:0;padding:0 0 8px}.sh-b{overflow:visible;padding:0}#app{display:none}body{background:#fff}}
 
-/* the header. Phone: a coloured bar — logo + name (tap = Home) · search · sync · profile (adding is the round + of the bottom bar); on the Dashboard the left side
+/* the header. Phone: a coloured bar — logo + the page's name (tap = Home) · search · sync · profile (adding is the round + of the bottom bar); on the Dashboard the left side
    is the profile picture with a greeting instead. PC: page title · search box · sync · + Add Entry */
 .hbrand{display:flex;align-items:center;gap:8px;border:0;background:none;padding:0;font-weight:700;font-size:15.5px;color:var(--pr);white-space:nowrap;min-width:0}
-.hbrand img{width:28px;height:28px;border-radius:8px}
+.hbrand img{width:28px;height:28px;border-radius:8px;flex:none}.hbrand span{overflow:hidden;text-overflow:ellipsis;font-size:17px}
 .hme{display:none;align-items:center;gap:10px;border:0;background:none;padding:0;color:#fff;text-align:left;min-width:0}
 .hme .av{width:38px;height:38px}
 .hme small{display:block;font-size:11px;opacity:.82;line-height:1.2}.hme b{display:block;font-size:15px;line-height:1.25;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

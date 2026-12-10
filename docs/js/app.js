@@ -12,7 +12,7 @@ import { syncText } from './settings.js';
 import { lc, money } from './util.js';
 
 // page, icon, name, icon colour (in menus)
-const NAV = [['dashboard', 'home', 'Dashboard', ''], ['entries', 'book', 'Entries', 'bl'], ['income', 'in', 'Income', 'g'], ['expense', 'out', 'Expense', 'rd'], ['payments', 'cash', 'Payments', 'vi'], ['accounts', 'bank', 'Accounts', ''], ['people', 'users', 'People', 'o'], ['shopping', 'cart', 'Shopping List', 'bl'],
+const NAV = [['dashboard', 'home', 'Dashboard', ''], ['entries', 'book', 'Entries', 'bl'], ['income', 'in', 'Income', 'g'], ['expense', 'out', 'Expense', 'rd'], ['payments', 'cash', 'Payments', 'vi'], ['accounts', 'bank', 'Accounts', ''], ['people', 'users', 'Debts & Credits', 'o'], ['shopping', 'cart', 'Shopping List', 'bl'],
   ['investments', 'trend', 'Investments', 'g'], ['projects', 'folder', 'Projects', 'o'], ['reports', 'chart', 'Reports', 'vi'], ['tax', 'tax', 'Income Tax', 'rd'], ['categories', 'tag', 'Categories', 'bl'], ['settings', 'sliders', 'Settings', 'n']];
 $('#snav').innerHTML = NAV.map(n => '<button class="ni" data-a="nav" data-nav="' + n[0] + '"><i>' + ic(n[1], 19) + '</i>' + n[2] + '</button>').join('');
 $$('[data-ic]').forEach(el => { el.innerHTML = ic(el.dataset.ic, +el.dataset.size || 22, el.dataset.size ? 2.4 : 1.9); });

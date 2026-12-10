@@ -32,6 +32,7 @@ const IC = {
   sliders: '<path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h10M20 18h0"/><circle cx="15" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="17" cy="18" r="2.2"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeoff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.5 6.6C3.6 8.5 2 12 2 12s3.6 7 10 7a10.4 10.4 0 0 0 4.3-.9"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/>',
   chev: '<path d="m6 9 6 6 6-6"/>', right: '<path d="m9 6 6 6-6 6"/>', plus: '<path d="M12 5v14M5 12h14"/>', check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   camera: '<path d="M4 8h3l1.5-2.5h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/>',
   wallet: '<path d="M4 7a2 2 0 0 1 2-2h11v3"/><path d="M4 7v10a2 2 0 0 0 2 2h13a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1H6a2 2 0 0 1-2-1z"/><circle cx="16" cy="13.5" r="1.2"/>',
@@ -77,7 +78,7 @@ export function render() {
   const main = $('#main'), keep = document.activeElement && main.contains(document.activeElement) && document.activeElement.dataset.keep, pos = keep ? document.activeElement.selectionStart : 0;
   main.innerHTML = p.render(view.arg);
   if (keep) { const el = main.querySelector('[data-keep="' + keep + '"]'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) { /* not a text box */ } } }
-  $('#title').textContent = p.title;
+  $('#title').textContent = p.title; { const ht = $('#hTitle'); if (ht) ht.textContent = p.title; }      // phone: the page's name beside the logo (PC: #title)
   $$('.chips', main).forEach(c => { const on = c.querySelector('.chip.on'); if (on) c.scrollLeft = on.offsetLeft - (c.clientWidth - on.offsetWidth) / 2; });
   $$('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === view.page));
   stack.forEach(L => { if (L.render && !L.el.contains(document.activeElement)) L.set(L.render()); });
@@ -265,7 +266,7 @@ const HUES = ['#2563EB', '#7C3AED', '#0891B2', '#DB2777', '#D97706', '#059669', 
 export const hue = s => { let n = 7; s = String(s || ''); for (let i = 0; i < s.length; i++) n = (n * 31 + s.charCodeAt(i)) >>> 0; return HUES[n % HUES.length]; };
 // A card with the name on a coloured strip at the top; under it the amount at the left and the details at the right. A note goes under the card.
 // o: {attrs, color, icon, name, tags, amount, amountCls, label, info: [[label, value, cls] or html], note}
-export const bcard = o => '<div class="kw"><button class="card tap bc" ' + o.attrs + ' style="--c:' + o.color + '"><span class="bh">' + (o.icon ? ic(o.icon, 17) : '') + '<span class="t">' + o.name + '</span>' + (o.tags || '') + '</span>' +
+export const bcard = o => '<div class="kw"><button class="card tap bc' + (o.cls ? ' ' + o.cls : '') + '" ' + o.attrs + ' style="--c:' + o.color + '"><span class="bh">' + (o.icon ? ic(o.icon, 17) : '') + '<span class="t">' + o.name + '</span>' + (o.tags || '') + '</span>' +
   '<span class="bb"><span class="bl"><b class="' + (o.amountCls || '') + '">' + o.amount + '</b><small>' + o.label + '</small></span><span class="br">' + o.info.map(r => (typeof r === 'string' ? '<span>' + r + '</span>' : '<span class="kl"><span>' + r[0] + '</span><b class="' + (r[2] || '') + '">' + r[1] + '</b></span>')).join('') + '</span></span></button>' +
   (o.note ? '<div class="kn">' + o.note + '</div>' : '') + '</div>';
 export const kv = (l, v, cls) => '<div class="kv' + (cls === 'tot' ? ' tot' : '') + '"><span>' + l + '</span><span class="' + (cls && cls !== 'tot' ? cls : '') + '">' + v + '</span></div>';
