@@ -414,7 +414,7 @@ export function updateMaster(coll, id, d) {
     if (u.limit !== undefined && u.limit !== '' && !(num(u.limit) >= 0 && num(u.limit) <= 1e10)) return err('Enter a valid credit limit');
     for (const k of ['sday', 'dday']) if (u[k] !== undefined && u[k] !== '') { u[k] = parseInt(u[k], 10); if (!(u[k] >= 1 && u[k] <= 31)) return err((k === 'sday' ? 'Statement day' : 'Payment due day') + ' must be 1–31'); }
   }
-  if (coll === 'inv' && d.value !== undefined && d.value !== '') u.gain = r2(num(d.value) - getD().inv[id].cap);
+  // (an investment's amounts are not set here: its capital and profit come from its entries, and only an entry is edited)
   ['budget', 'investment', 'rate'].forEach(k => { if (u[k] !== undefined) u[k] = num(u[k]); });
   patch(coll, id, u); return ok();
 }

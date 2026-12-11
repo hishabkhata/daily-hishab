@@ -112,7 +112,7 @@ pages.investments = { title: 'Investments', render() {
     '<div class="grid">' + kpi('Capital', money(tc)) + kpi('Valuation', money(tv)) + kpi('Profit received', money(tp), 'pos') + kpi('Gain', money(tv - tc), tv - tc >= 0 ? 'pos' : 'neg') + '</div><div class="grid x">' +
     (inv.sort((a, b) => D.inv[b.id].cap - D.inv[a.id].cap).map(v => { const d = D.inv[v.id], g = num(v.gain), roi = d.cap ? Math.round((d.profit + g) / d.cap * 1000) / 10 : 0;
       return bcard({ attrs: 'data-a="editInv" data-id="' + h(v.id) + '"', color: hue(v.name), icon: 'trend', name: h(v.name), tags: v.st === 'Closed' ? '<span class="tag">Closed</span>' : '', amount: money(d.cap), label: 'Capital',
-        info: [['Value', money(d.cap + g)], ['Profit', money(d.profit), 'pos'], ['Gain', money(g), g >= 0 ? 'pos' : 'neg'], ['ROI', roi + '%']], note: 'Tap the card to update the valuation' }); }).join('') || '<div class="empty">No investments yet</div>') + '</div>' +
+        info: [['Value', money(d.cap + g)], ['Profit', money(d.profit), 'pos'], ['Gain', money(g), g >= 0 ? 'pos' : 'neg'], ['ROI', roi + '%']], note: 'Tap the card for its entries, or to rename or close it' }); }).join('') || '<div class="empty">No investments yet</div>') + '</div>' +
     card('Investment entries', paged('inv', tx, t => txRow(t), 'No investment entries'));
 } };
 acts.addInv = () => investmentForm(''); acts.editInv = el => investmentForm('', null, el.dataset.id);

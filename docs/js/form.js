@@ -56,12 +56,21 @@ export function projectForm(name, done, id) {
     fields: [{ k: 'name', label: 'Project name', req: true }, { k: 'type', label: 'Kind (optional)', ph: 'Client work, construction …' }, { k: 'st', label: 'Status', type: 'seg', opts: [['Active', 'Active'], ['Completed', 'Completed']], show: () => !!p }],
     onSubmit: (v, F) => { const r = p ? A.updateMaster('prj', id, v) : A.addProject(v); if (r.error) return r.error; F.close(); toast('Saved ✓'); if (done) done(r.id); } });
 }
+// An investment: its name and status can be changed here. Its AMOUNTS cannot — the capital, the profit and what it is
+// worth come only from its entries (Put in · Profit · Take out), and an entry is what is edited. The form shows the
+// figures and lists the entries, each one tap from its Edit.
 export function investmentForm(name, done, id) {
-  const x = id ? get('inv', id) : null, d = x ? getD().inv[id] : null;
-  form({ title: x ? 'Investment — ' + x.name : 'Add investment', values: { name: x ? x.name : name || '', capital: '', value: x ? r2(d.cap + num(x.gain)) : '', st: x ? x.st || 'Active' : 'Active' }, focus: x ? 'value' : 'name',
-    fields: [{ k: 'name', label: 'Name', req: true }, { k: 'capital', label: 'Capital already invested (no cash moves)', type: 'num', show: () => !x },
-      { k: 'value', label: 'What it is worth today (valuation)', type: 'num', show: () => !!x, hint: () => (x ? 'Capital put in: ' + money(d.cap) : '') }, { k: 'st', label: 'Status', type: 'seg', opts: [['Active', 'Active'], ['Closed', 'Closed']], show: () => !!x }],
-    onSubmit: (v, F) => { const r = x ? A.updateMaster('inv', id, v) : A.addInvestment(v); if (r.error) return r.error; F.close(); toast('Saved ✓'); if (done) done(r.id); } });
+  const x = id ? get('inv', id) : null;
+  const figures = () => { const d = getD().inv[id] || { cap: 0, profit: 0 }, g = num((get('inv', id) || {}).gain), tx = getD().live.filter(t => t.inv === id && INV_TYPES.indexOf(t.type) >= 0);
+    return '<div class="card" style="margin:2px 0 10px"><div class="kv"><span>Capital put in</span><span><b>' + money(d.cap) + '</b></span></div><div class="kv"><span>Profit received</span><span class="pos"><b>' + money(d.profit) + '</b></span></div>' +
+      (g ? '<div class="kv"><span>Worth today (valuation set earlier)</span><span><b>' + money(d.cap + g) + '</b></span></div>' : '') +
+      '<div class="hint">These amounts cannot be typed here. They come from the entries below: to change one, open the entry and tap Edit — or add a new one from the Investments page (Put in · Profit · Take out).</div></div>' +
+      '<div class="sec" style="margin:6px 2px 8px">Entries (' + tx.length + ')</div><div class="rows">' + (tx.map(t => '<button type="button" class="row" data-a="tx" data-id="' + h(t.id) + '"><div class="m"><div class="t">' + h(t.desc || typeLabel(t.type)) + '</div><div class="d">' + h(typeLabel(t.type)) + ' · ' + h(t.date) + '</div></div><div class="a">' + money(Math.abs(num(t.amt))) + '</div></button>').join('') || '<div class="empty">No entries yet</div>') + '</div>'; };
+  const F = form({ title: x ? 'Investment — ' + x.name : 'Add investment', values: { name: x ? x.name : name || '', capital: '', st: x ? x.st || 'Active' : 'Active' }, focus: 'name',
+    fields: [{ k: 'name', label: 'Name', req: true }, { k: 'capital', label: 'Capital already invested (no cash moves)', type: 'num', show: () => !x, hint: () => 'Saved as a “New Investment” entry, which can be edited later like any entry.' },
+      { k: 'st', label: 'Status', type: 'seg', opts: [['Active', 'Active'], ['Closed', 'Closed']], show: () => !!x }, { k: 'fig', type: 'html', show: () => !!x, html: figures }],
+    onSubmit: (v, FF) => { const r = x ? A.updateMaster('inv', id, { name: v.name, st: v.st }) : A.addInvestment(v); if (r.error) return r.error; FF.close(); toast('Saved ✓'); if (done) done(r.id); } });
+  if (x) F.L.onData = () => F.refresh();          // an entry edited from the list: the figures here follow
 }
 export function accountForm(done, id, presetType) {
   const a = id ? get('acc', id) : null;

@@ -106,7 +106,7 @@ export function render() {
   $('#title').textContent = p.title; { const ht = $('#hTitle'); if (ht) ht.textContent = p.title; }      // phone: the page's name beside the logo (PC: #title)
   $$('.chips', main).forEach(c => { const on = c.querySelector('.chip.on'); if (on) c.scrollLeft = on.offsetLeft - (c.clientWidth - on.offsetWidth) / 2; });
   $$('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === view.page));
-  stack.forEach(L => { if (L.render && !L.el.contains(document.activeElement)) L.set(L.render()); });
+  stack.forEach(L => { if (L.render && !L.el.contains(document.activeElement)) L.set(L.render()); else if (L.onData) L.onData(); });      // (onData: a form that shows figures of the book brings them up to date)
 }
 export function showPage(name, arg, isBack) {
   if (!pages[name]) name = 'dashboard';
