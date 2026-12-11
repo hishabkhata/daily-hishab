@@ -225,7 +225,16 @@ def run(p, width, height, mobile):
     ok('(%)' in pg.inner_text('.layer:last-child [data-f=fee] label') and '৳20' in pg.inner_text('.layer:last-child [data-f=fee] .hint'), tag + ': checkout fee as Percent: 2% of the ৳1,000 paid now = ৳20'); shot('07-checkout')
     pg.uncheck('.layer:last-child [data-k=feeOn]'); save()
     ok(pg.locator('.si').count() == 0, tag + ': bought items leave the list')
+    # after the checkout: the receipt of the purchase, ready to share
+    pg.wait_for_selector('.layer.shdone .shpic'); pg.wait_for_timeout(300)
+    im = pg.evaluate("() => { const i = document.querySelector('.layer:last-child .shpic'); return [i.complete, i.naturalWidth]; }")
+    ok(pg.inner_text('.layer:last-child h2') == 'Purchase saved ✓' and im == [True, 1440] and pg.is_visible('.layer:last-child [data-a=shareSave]'), tag + ': after the checkout the receipt of the purchase is shown, with Share / Save picture'); shot('07b-checkout-receipt')
+    sr = pg.evaluate("async () => { const Sh = await import('./js/share.js'), S = await import('./js/store.js'); const b = S.list('shopb').sort((x, y) => (x.at < y.at ? 1 : -1))[0], d = Sh.docShop(b.id); return [d.title, d.table.rows.length, d.top[0].big, d.top[0].text, d.bottom[0].rows.map(r => r.k + ' ' + r.v)]; }")
+    ok(sr[0] == 'Bought from Karim Store' and sr[1] == 2 and sr[2] == '৳2,350.5' and 'Partly paid' in sr[3] and sr[4] == ['Total ৳2,350.5', 'Paid — Cash ৳1,000', 'Still owed to Karim Store ৳1,350.5'], tag + ': the receipt: the items, the total ৳2,350.5, ৳1,000 paid from Cash, ৳1,350.5 still owed to Karim Store')
+    with pg.expect_download() as dl: pg.click('.layer:last-child [data-a=shareSave]')
+    ok(dl.value.suggested_filename.startswith('Shopping Karim Store') and dl.value.suggested_filename.endswith('.png'), tag + ': “Save picture” saves the shopping receipt'); pg.click('.layer:last-child .xbtn'); pg.wait_for_timeout(80)
     pg.click('[data-a=shopHist]'); pg.wait_for_timeout(120); txt = pg.inner_text('.layer:last-child .sh-b'); ok('Food › Chal' in txt and 'Miniket, 5 kg bag' in txt, tag + ': Shopping history shows the item with its sub-category and its note')
+    pg.click('.layer:last-child [data-a=shareShop] >> nth=0'); pg.wait_for_selector('.layer:last-child .shpic'); ok(pg.inner_text('.layer:last-child h2') == 'Share — shopping receipt', tag + ': every purchase in the Shopping history has Share'); pg.click('.layer:last-child .xbtn'); pg.wait_for_timeout(80)
     pg.click('.layer:last-child .row:has-text("Rice")'); pg.wait_for_timeout(120); ok('Miniket, 5 kg bag' in pg.inner_text('.layer:last-child .sh-b'), tag + ': the note is kept on the expense entry'); pg.click('.layer:last-child .xbtn'); pg.click('.layer:last-child .xbtn'); pg.wait_for_timeout(80)
     nav('people'); ok('3,350.5' in pg.inner_text('#main'), tag + ': Karim Store is now owed ৳3,350.5 (2,000 + 1,350.5)')
     # Debts & Credits: + Person at the left and the search at the right; tabs All · Debts · Credits; then everyone
@@ -520,6 +529,21 @@ def run(p, width, height, mobile):
     ok(pg.inner_text('.layer:last-child h2') == 'Set off with Azad Vai' and alv('amount') == '1000', tag + ': it opens the same set-off'); save(); pg.wait_for_timeout(200)
     ok(num(pg.inner_text('.layer:last-child .two .k:nth-child(1) .v')) == 0 and num(pg.inner_text('.layer:last-child .two .k:nth-child(2) .v')) == 950 and pg.locator('.layer:last-child [data-a=setoff]').count() == 0, tag + ': saved from there: Receivable ৳0, Payable ৳950'); shot('31-after-setoff'); pg.click('.layer:last-child .xbtn')
 
+    # --- build 15 · Share: a person's account as a picture (what is owed, the open loans, the full statement)
+    nav('people'); pg.click('#main .row:has-text("Azad Vai") >> nth=0'); pg.wait_for_timeout(100)
+    ok(pg.is_visible('.layer:last-child [data-a=sharePerson]'), tag + ': a person’s page has a Share button'); pg.click('.layer:last-child [data-a=sharePerson]'); pg.wait_for_selector('.layer:last-child .shpic'); pg.wait_for_timeout(300)
+    im = pg.evaluate("() => { const i = document.querySelector('.layer:last-child .shpic'); return [i.complete, i.naturalWidth, i.naturalHeight > 1200, document.querySelectorAll('.layer:last-child .shpic').length]; }")
+    ok(pg.inner_text('.layer:last-child h2') == 'Share — Azad Vai' and im == [True, 1440, True, 1] and 'Your notes, accounts and categories are not in it' in pg.inner_text('.layer:last-child .sh-b'), tag + ': it shows the picture that will be sent (1440 px wide), and says what is not in it'); shot('32-share')
+    sd = J("const Sh = await import('./js/share.js'); const d = Sh.statementData('%s'); return [d.me, d.them, d.netText, d.recvLabel, d.payLabel, d.loans.map(l => l.name + '|' + l.sub + '|' + l.left), d.rows.length, d.rows.map(r => r.title + '|' + r.sub + '|' + r.amount + '|' + r.who + ' ' + r.bal)]" % az['p'])
+    ok(sd[:5] == ['Rahim', 'Azad Vai', 'Rahim owes Azad Vai ৳950', 'Azad Vai owes Rahim', 'Rahim owes Azad Vai'] and sd[5] == ['Ful|Loan from Azad Vai|500'], tag + ': it is written with names, for both readers — “Rahim owes Azad Vai ৳950”, never “you”')
+    ok(sd[6] == 5 and sd[7][0] == 'Dhar|Loan to Azad Vai|1000|Azad Vai owes 1000' and sd[7][1] == 'Old dues|Bought on credit from Azad Vai|1450|Rahim owes 450' and sd[7][-1] == 'Set-off with Azad Vai|Payment to Azad Vai · set-off, no cash|1000|Rahim owes 950' and sum(1 for r in sd[7] if 'set-off, no cash' in r) == 2,
+       tag + ': the full statement, oldest first, with the balance after each entry (reversed entries are left out)')
+    with pg.expect_download() as dl: pg.click('.layer:last-child [data-a=shareSave]')
+    ok(dl.value.suggested_filename.startswith('Statement Azad Vai ') and dl.value.suggested_filename.endswith('.png'), tag + ': “Save picture” saves it as a PNG named after the person')
+    pg.click('.layer:last-child .xbtn'); pg.click('.layer:last-child .xbtn')
+    lg = J("const p = A.addPerson({ name: 'Long Khata' }).id, c = S.list('cat').find(x => x.name === 'Household').id; for (let i = 0; i < 70; i++) A.addEntry({ type: 'credit_purchase', date: '2026-0' + (1 + i % 9) + '-' + String(1 + i % 27).padStart(2, '0'), amount: 100 + i, person: p, paid: 0, cat: c, desc: 'Goods ' + i }); const Sh = await import('./js/share.js'), r = await Sh.statementFiles(p); return [r.files.length, r.files.every(f => f.type === 'image/png' && f.size > 20000), r.files[0].name, r.d.rows.length];")
+    ok(lg[0] == 3 and lg[1] and '(1)' in lg[2] and lg[3] == 70, tag + ': a long statement (70 entries) is split into 3 pictures')
+
     # --- build 10 · every entry can be edited, and its type changed
     def open_tx(text, nth=0):
         nav('entries'); pg.click('.chip[data-p=all]'); pg.fill('[data-i=fQ]', text); pg.wait_for_timeout(120); pg.click('#main .row:has-text("%s") >> nth=%d' % (text, nth)); pg.wait_for_timeout(100)
@@ -550,6 +574,20 @@ def run(p, width, height, mobile):
     ok(J("const p = S.list('ppl').find(x => x.name === 'Net Co'), o = L.owed(D().ppl[p.id]); return [o.recvDue, o.payDue]") == [700, 300], tag + ': ৳200 netted after the edit: ৳700 and ৳300 stay open')
     J("A.addEntry({ type: 'expense', date: U.today(), amount: 400, acc: acc('bKash'), desc: 'Fee parent', fee: 6 });")
     open_tx('Service Fee — Fee parent'); edit(); ok(pg.inner_text('.layer:last-child h2') == 'Edit Entry' and val('amount') == '400' and val('fee') == '6', tag + ': Edit on a service fee opens the entry it belongs to, where the fee is'); pg.click('.layer:last-child .xbtn'); pg.click('.layer:last-child .xbtn')
+    pg.fill('[data-i=fQ]', ''); pg.wait_for_timeout(80)
+
+    # --- build 16 · Share on every entry's page: a receipt of the entry
+    rid = J("return A.addEntry({ type: 'make_payment', date: U.today(), amount: 1500, acc: acc('bKash'), person: '%s', desc: 'Receipt test payment', ref: 'TXN8K2', fee: 15, note: 'private note' }).id" % az['p'])
+    open_tx('Receipt test payment'); ok(pg.is_visible('.layer:last-child [data-a=shareTx]'), tag + ': an entry’s page has “Share receipt”'); pg.click('.layer:last-child [data-a=shareTx]'); pg.wait_for_selector('.layer:last-child .shpic'); pg.wait_for_timeout(300)
+    im = pg.evaluate("() => { const i = document.querySelector('.layer:last-child .shpic'); return [i.complete, i.naturalWidth]; }")
+    ok(pg.inner_text('.layer:last-child h2') == 'Share receipt' and im == [True, 1440], tag + ': it shows the receipt picture'); shot('33-share-receipt')
+    rd = J("const Sh = await import('./js/share.js'), d = Sh.docEntry('%s'); return [d.title, d.top[0].big, d.top[0].text, d.top[1].rows.map(r => r.k + ': ' + r.v), JSON.stringify(d).indexOf('private note') < 0]" % rid)
+    ok(rd[0] == 'Payment to Azad Vai' and rd[1] == '৳1,500' and rd[2] == 'Receipt test payment' and rd[3] == ['Date: ' + pg.evaluate("() => { const d = new Date(); return d.getDate() + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()] + ' ' + d.getFullYear(); }"), 'For: Receipt test payment', 'Type: Payment to Azad Vai', 'To: Azad Vai', 'From: Rahim', 'Paid from: bKash', 'Service fee: ৳15', 'Reference: TXN8K2'] and rd[4],
+       tag + ': the receipt: date, what for, who paid whom, the account, the fee and the reference — and not the private note')
+    with pg.expect_download() as dl: pg.click('.layer:last-child [data-a=shareSave]')
+    ok(dl.value.suggested_filename.startswith('Receipt Receipt test payment') and dl.value.suggested_filename.endswith('.png'), tag + ': “Save picture” saves the receipt'); pg.click('.layer:last-child .xbtn'); pg.click('.layer:last-child .xbtn')
+    kinds = J("const Sh = await import('./js/share.js'); const out = []; for (const t of S.list('tx')) { try { const d = Sh.docEntry(t.id); if (!d) continue; const f = await Sh.docFiles(d); if (!(f.length === 1 && f[0].size > 8000)) out.push(t.type + ' ' + t.id); } catch (e) { out.push(t.type + ': ' + e.message); } if (out.length > 4) break; } return [out, S.list('tx').length, new Set(S.list('tx').map(t => t.type)).size];")
+    ok(kinds[0] == [] and kinds[1] > 60 and kinds[2] >= 15, tag + ': a receipt can be made of every entry in the book (%d entries of %d types)' % (kinds[1], kinds[2]))
     pg.fill('[data-i=fQ]', ''); pg.wait_for_timeout(80)
 
     # --- Back button
