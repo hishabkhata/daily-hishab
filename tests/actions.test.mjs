@@ -345,3 +345,38 @@ test('NEW · Allocate and projects: each due is paid for its own project, the re
   ok(A.addEntry({ type: 'make_payment', date: d(5), amount: 2000, acc: Cash, person: m2 })); assert.equal(own() - o0, 2000, 'a plain Make Payment must carry the project of the due (unchanged rule)');
   assert.equal(duesByProject(S.B, getD(), m2).pay[pj], 2000, '…and the project’s due is still open in the project’s own count');
 });
+
+test('NEW · Set-off: what he owes you is reduced by what you owe him — dues and loans, no money moves', () => {
+  const P = n => ok(A.addPerson({ name: n })).id, d = n => '2037-08-' + String(n).padStart(2, '0'), Cash = acc('Cash'), Sh = cat('Shopping');
+  // Azad owes you ৳1,000 (a loan you gave). You owe him ৳1,950: ৳1,450 of purchases on credit and, more recently, a ৳500 loan.
+  const mk = n => { const z = P(n), dhar = ok(A.addLoan({ name: 'Dhar', type: 'given', person: z, amount: 1000, acc: Cash, date: d(1) })).id;
+    ok(A.addEntry({ type: 'credit_purchase', date: d(2), amount: 1450, person: z, paid: 0, cat: Sh })); return [z, dhar, ok(A.addLoan({ name: 'Ful', type: 'received', person: z, amount: 500, acc: Cash, date: d(9) })).id]; };
+  const [z, dhar, ful] = mk('Azad'), st = () => { const o = owed(getD().ppl[z]); return [o.recv, o.pay, o.net, o.payDue, o.payLoan]; };
+  assert.deepEqual(st(), [1000, 1950, -950, 1450, 500]);
+  const cash0 = getD().acc[Cash], ps0 = periodSummary(S.B, getD(), d(1), d(31)), n0 = list('tx').length;
+  // what is refused
+  assert.match(A.setOff(z, { date: d(10), amount: 1200, recv: [{ loan: dhar, amount: 1200 }], pay: [{ prj: '', amount: 1200 }] }).error, /At most 1000/);
+  assert.match(A.setOff(z, { date: d(10), amount: 1000, recv: [{ loan: dhar, amount: 1000 }], pay: [{ prj: '', amount: 900 }] }).error, /add up to 900, not 1000/);
+  assert.match(A.setOff(z, { date: d(10), amount: 1000, recv: [{ loan: dhar, amount: 1000 }], pay: [{ prj: '', amount: 400 }, { loan: ful, amount: 600 }] }).error, /exceeds the remaining 500/);
+  assert.match(A.setOff(z, { date: d(10), amount: 1000, recv: [{ loan: ful, amount: 1000 }], pay: [{ prj: '', amount: 1000 }] }).error, /Loan not found/); assert.equal(list('tx').length, n0, 'nothing was saved');
+  // ৳1,000 set off: his loan against the older dues
+  const r = ok(A.setOff(z, { date: d(10), amount: 1000, recv: [{ loan: dhar, amount: 1000 }], pay: [{ prj: '', amount: 1000 }, { loan: ful, amount: 0 }], note: 'agreed' }));
+  assert.deepEqual(r.ids.map(i => [S.B.tx[i].type, S.B.tx[i].amt, S.B.tx[i].acc, S.B.tx[i].so]), [['loan_repay_received', 1000, '', 1], ['make_payment', -1000, '', 1]]);
+  assert.deepEqual(st(), [0, 950, -950, 450, 500], 'he owes nothing, you owe ৳950 — the net is the same'); assert.equal(getD().loan[dhar].status, 'Settled', 'the loan you gave is repaid'); assert.equal(getD().loan[ful].paid, 0);
+  const ps1 = periodSummary(S.B, getD(), d(1), d(31)); assert.equal(getD().acc[Cash], cash0, 'no money moved'); assert.deepEqual([ps1.exp, ps1.rec, ps1.pay, ps1.inc], [ps0.exp, ps0.rec, ps0.pay, ps0.inc], 'no expense, no income, nothing in Received / Paid');
+  near(balances(S.B, getD()).netWorth, balances(S.B, getD()).netWorth, 'nw');
+  // its date and note are edited on all parts; an amount is not (reverse and make it again)
+  ok(A.editEntry(r.ids[0], { type: 'loan_repay_received', date: d(11), note: 'on the 11th', reason: 'date' })); assert.deepEqual(r.ids.map(i => [S.B.tx[i].date, S.B.tx[i].note]), [[d(11), 'on the 11th'], [d(11), 'on the 11th']]);
+  assert.match(A.editEntry(r.ids[1], { type: 'expense', date: d(11), amount: 5, acc: Cash, reason: 'x' }).error, /cannot become another type/);
+  // reversed whole
+  assert.equal(ok(A.reverseEntry(r.ids[1])).count, 2); assert.deepEqual(st(), [1000, 1950, -950, 1450, 500], 'reversing one part reverses the set-off: as before it'); assert.equal(getD().loan[dhar].status, 'Active');
+  // the other way of placing it: against the recent loan first, the rest from the dues — the user chooses
+  ok(A.setOff(z, { date: d(12), amount: 1000, recv: [{ loan: dhar, amount: 1000 }], pay: [{ loan: ful, amount: 500 }, { prj: '', amount: 500 }] }));
+  assert.deepEqual(st(), [0, 950, -950, 950, 0]); assert.equal(getD().loan[ful].status, 'Settled');
+  assert.match(A.setOff(z, { date: d(13), amount: 100, recv: [], pay: [{ prj: '', amount: 100 }] }).error, /nothing to set off/);
+  // dues against dues (what “Net settle” did), by project
+  const y = P('Two way'), pj = ok(A.addProject({ name: 'Set-off project' })).id;
+  ok(A.addEntry({ type: 'add_receivable', date: d(14), amount: 900, person: y, prj: pj })); ok(A.addEntry({ type: 'add_payable', date: d(14), amount: 500, person: y }));
+  const r2 = ok(A.setOff(y, { date: d(15), amount: 500, recv: [{ prj: pj, amount: 500 }], pay: [{ prj: '', amount: 500 }] })); assert.equal(S.B.tx[r2.ids[0]].prj, pj, 'a project’s due is lowered inside the project');
+  const o = owed(getD().ppl[y]); assert.deepEqual([o.recvDue, o.payDue], [400, 0]); assert.deepEqual(duesByProject(S.B, getD(), y).rec, { [pj]: 400 });
+});
