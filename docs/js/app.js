@@ -12,14 +12,15 @@ import { syncText } from './settings.js';
 import { lc, money, setMain } from './util.js';
 
 // page, icon, name, icon colour (in menus)
-const NAV = [['dashboard', 'home', 'Dashboard', ''], ['entries', 'book', 'Entries', 'bl'], ['income', 'in', 'Income', 'g'], ['expense', 'out', 'Expense', 'rd'], ['payments', 'cash', 'Payments', 'vi'], ['accounts', 'bank', 'Accounts', ''], ['people', 'users', 'Debts & Credits', 'o'], ['shopping', 'cart', 'Shopping List', 'bl'],
+const NAV = [['dashboard', 'home', 'Dashboard', ''], ['entries', 'list', 'Entries', 'bl'], ['income', 'in', 'Income', 'g'], ['expense', 'out', 'Expense', 'rd'], ['payments', 'pay', 'Payments', 'vi'], ['accounts', 'bank', 'Accounts', ''], ['people', 'users', 'Debts & Credits', 'o'], ['shopping', 'bag', 'Shopping List', 'bl'],
   ['investments', 'trend', 'Investments', 'g'], ['projects', 'folder', 'Projects', 'o'], ['reports', 'chart', 'Reports', 'vi'], ['tax', 'tax', 'Income Tax', 'rd'], ['categories', 'tag', 'Categories', 'bl'], ['settings', 'sliders', 'Settings', 'n']];
 $('#snav').innerHTML = NAV.map(n => '<button class="ni" data-a="nav" data-nav="' + n[0] + '"><i>' + ic(n[1], 19) + '</i>' + n[2] + '</button>').join('');
 $$('[data-ic]').forEach(el => { el.innerHTML = ic(el.dataset.ic, +el.dataset.size || 22, el.dataset.size ? 2.4 : 1.9); });
 const mi = (icon, cls, text) => ico(icon, cls) + ' ' + text;
 
-acts.plus = () => menu('Add', [[mi('out', 'rd', 'Expense'), () => openEntry({ type: 'expense' })], [mi('in', 'g', 'Income'), () => openEntry({ type: 'income' })], [mi('swap', 'bl', 'Transfer between accounts'), () => openEntry({ type: 'transfer' })], [mi('cash', 'vi', 'Payment, due or loan'), () => openEntry({ type: 'receive_payment' })],
-  [mi('cart', 'o', 'Shopping list item'), () => { showPage('shopping'); setTimeout(() => { const e = $('#shopNew'); if (e) e.focus(); }, 80); }]]);
+acts.plus = () => menu('Add', [[mi('out', 'rd', 'Expense'), () => openEntry({ type: 'expense' })], [mi('in', 'g', 'Income'), () => openEntry({ type: 'income' })], [mi('swap', 'bl', 'Transfer between accounts'), () => openEntry({ type: 'transfer' })], [mi('recv', 'g', 'Payment received (পেলাম)'), () => openEntry({ type: 'receive_payment' })], [mi('pay', 'vi', 'Payment made (দিলাম)'), () => openEntry({ type: 'make_payment' })],
+  [mi('loan', 'o', 'Loan, due, deposit or another type'), () => openEntry({ type: 'loan_given' })],
+  [mi('bag', 'bl', 'Shopping list item'), () => { showPage('shopping'); setTimeout(() => { const e = $('#shopNew'); if (e) e.focus(); }, 80); }]]);
 acts.more = () => menu('All pages', NAV.filter(n => ['dashboard', 'shopping', 'entries'].indexOf(n[0]) < 0).map(n => [mi(n[1], n[3], n[2]), () => showPage(n[0])]));
 acts.me = () => showPage('settings');
 acts.syncTap = () => { if (sync.configured() && sync.account()) acts.syncNow(); else showPage('settings'); };

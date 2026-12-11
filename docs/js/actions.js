@@ -1,7 +1,7 @@
 // Daily Hishab — everything that changes the book. Each action checks its input, writes, and returns
 // {ok:true, …} or {error:'message for the user'}. Nothing here touches the screen or the network.
 import { S, get, list, put, patch, remove, batch, getD, setting, setSetting } from './store.js';
-import { BASIC_TYPES, IN_TYPES, SIGNED_TYPES, NO_CASH, INV_TYPES, NON_EDITABLE, isLive, accCur, rateOf, typeLabel, refCount, findByName, currencies } from './ledger.js';
+import { BASIC_TYPES, IN_TYPES, SIGNED_TYPES, NO_CASH, INV_TYPES, OWNER, LINKED_TYPES, isLive, accCur, rateOf, typeLabel, refCount, findByName, currencies, owed } from './ledger.js';
 import * as cards from './cards.js';
 import { num, r2, str, lc, uid, today, isDate, MAIN } from './util.js';
 
@@ -36,12 +36,25 @@ function postFee(parent, feeBdt, feeCat, fx) {
   postTxn({ id, date: parent.date, desc: 'Service Fee — ' + parent.desc, type: 'expense', cat: feeCatId(feeCat), acc: parent.acc, amt: -feeBdt,
     fx: fx || undefined, prj: parent.prj || '', link: parent.id, kind: 'fee', at: parent.at });   // same moment as its entry, so lists always show the entry first, its fee right under it
 }
-function specialFee(row, o) {
-  const fee = r2(o && o.fee); if (!(fee > 0) || !row.acc) return;
-  const cur = accCur(S.B, row.acc), r = cur === 'BDT' ? 1 : rateOf(S.B, cur);
-  patch('tx', row.id, { fee: r2(fee * r), feeCat: feeCatId(o.feeCat) });
-  postFee(S.B.tx[row.id], r2(fee * r), o.feeCat, cur === 'BDT' ? null : { c: cur, a: fee, r });
+// The service fee of a transfer, loan, deposit or FDR entry: typed in the currency of the account it is paid from.
+function feeOf(d, acc) {
+  const fee = Math.max(0, r2(d && d.fee)); if (!(fee > 0) || !acc) return { fee: 0, feeCat: '', feeFx: null };
+  const cur = accCur(S.B, acc), r = cur === 'BDT' ? 1 : rateOf(S.B, cur);
+  return { fee: r2(fee * r), feeCat: feeCatId(d.feeCat), feeFx: cur === 'BDT' ? null : { c: cur, a: fee, r } };
 }
+// Every entry is made in two steps, so that adding and editing follow the same rules:
+//   build…(d)  checks what the form sends and returns what would be written — {t: the entry, rec: its own record
+//              (a loan, a deposit, an FDR) when it has one, feeFx} — or {error}. Nothing is saved.
+//   commit(b)  writes it: the record, the entry, its fee. When editing, `keep` carries the ids and what stays.
+function commit(b, keep) {
+  keep = keep || {}; let link = b.t.link || '';
+  if (b.rec) { const id = keep.rec || uid(b.rec[2]); put(b.rec[0], Object.assign({}, keep.recOld, b.rec[1], { id })); link = id; }
+  const row = postTxn(Object.assign({}, b.t, { link }, keep.row));
+  postFee(row, row.fee, row.feeCat, b.feeFx);
+  return { row, link };
+}
+// Notes and Reference are kept on every type of entry (loans, deposits and FDR used to drop them)
+const text3 = d => ({ note: str(d.note), ref: str(d.ref) });
 
 // Check and normalise what the Add Entry form (or the shopping checkout) sends.
 function buildBasic(d) {
@@ -93,9 +106,9 @@ function buildBasic(d) {
 }
 export function addEntry(d) {
   const b = buildBasic(d); if (b.error) return b;
-  return batch(() => { const row = postTxn(Object.assign(b.t, d.id ? { id: d.id } : {})); postFee(row, row.fee, row.feeCat, b.feeFx); return ok({ id: row.id }); });
+  return batch(() => { const row = commit(b, { row: d.id ? { id: d.id } : null }).row; return ok({ id: row.id }); });
 }
-export function addTransfer(d) {
+function buildTransfer(d) {
   d = d || {};
   const B = S.B, from = str(d.from), to = str(d.to), amt = Math.abs(num(d.amount)), fee = Math.max(0, num(d.fee));
   if (!isDate(d.date)) return err('Invalid date');
@@ -111,26 +124,169 @@ export function addTransfer(d) {
     recv = fc === 'BDT' ? amt / rate : tc === 'BDT' ? amt * rate : amt * rate / (rateOf(B, tc) || 1);
     if (num(d.recv) > 0) recv = num(d.recv);
   }
-  return batch(() => {
-    const row = postTxn({ id: uid('TRF'), date: d.date, desc: str(d.desc) || 'Transfer', type: 'transfer', acc: from, to, amt: -r2(amt * r),
-      fx: fc !== 'BDT' ? { c: fc, a: amt, r } : undefined, recv: r2(recv), rate: fc !== tc ? rate : undefined, note: str(d.note), ref: str(d.ref),
-      fee: fee > 0 ? r2(fee * r) : 0, feeCat: fee > 0 ? feeCatId(d.feeCat) : '' });
-    if (fee > 0) postFee(row, r2(fee * r), d.feeCat, fc !== 'BDT' ? { c: fc, a: fee, r } : null);
-    return ok({ id: row.id });
-  });
+  return { t: Object.assign({ date: d.date, desc: str(d.desc) || 'Transfer', type: 'transfer', acc: from, to, amt: -r2(amt * r),
+    fx: fc !== 'BDT' ? { c: fc, a: amt, r } : undefined, recv: r2(recv), rate: fc !== tc ? rate : undefined,
+    fee: fee > 0 ? r2(fee * r) : 0, feeCat: fee > 0 ? feeCatId(d.feeCat) : '' }, text3(d)), feeFx: fee > 0 && fc !== 'BDT' ? { c: fc, a: fee, r } : null };
 }
+export function addTransfer(d) {
+  const b = buildTransfer(d); if (b.error) return b;
+  return batch(() => ok({ id: commit(b, { row: { id: uid('TRF') } }).row.id }));
+}
+
+// ------------------------------------------------------------------ deposits, FDR, loans
+const validAcc = a => !a || !!get('acc', a);
+const creator = (coll, id) => list('tx').find(t => t.link === id && OWNER[t.type] === coll && isLive(t));
+function buildSaving(kind, d) {
+  d = d || {}; const fdr = kind === 'fdr', name = str(d.name), p = Math.abs(num(d.principal));
+  if (!name) return err('Enter a name');
+  if (p <= 0) return err('Enter the principal amount');
+  if (!validAcc(d.acc)) return err('Account not found');
+  if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ' + MAIN.sym.trim() + ' account');
+  const opened = isDate(d.opened) ? d.opened : isDate(d.date) ? d.date : today(), f = feeOf(d, str(d.acc));
+  return { rec: [fdr ? 'fdr' : 'dep', { name, bank: str(d.bank), principal: p, rate: num(d.rate), opened, maturity: isDate(d.maturity) ? d.maturity : '' }, fdr ? 'FDR' : 'DEP'],
+    t: Object.assign({ date: opened, desc: str(d.desc) || (fdr ? 'New FDR: ' : 'New Deposit: ') + name, type: fdr ? 'new_fdr' : 'new_deposit', acc: str(d.acc), amt: -p, fee: f.fee, feeCat: f.feeCat }, text3(d)), feeFx: f.feeFx };
+}
+export function addSaving(kind, d) {
+  const b = buildSaving(kind, d); if (b.error) return b;
+  return batch(() => ok({ id: commit(b).link }));
+}
+// self = the entry being edited (its own effect is left out of the checks)
+function buildWithdraw(id, d, self) {
+  d = d || {}; const coll = get('dep', id) ? 'dep' : get('fdr', id) ? 'fdr' : '', D = getD();
+  if (!coll) return err('Deposit not found');
+  const mine = !!self && self.type === 'deposit_withdrawal' && self.link === id;
+  if (D[coll][id].status !== 'Active' && !mine) return err('It is not active');
+  if (!d.acc || !get('acc', d.acc)) return err('Select the account that receives the money');
+  const cr = creator(coll, id), principal = mine ? (cr ? Math.abs(num(cr.amt)) : num(self.principal)) : D[coll][id].principal, amt = Math.abs(num(d.amount)) || principal, name = get(coll, id).name, f = feeOf(d, str(d.acc));
+  return { t: Object.assign({ date: isDate(d.date) ? d.date : today(), desc: str(d.desc) || (coll === 'fdr' ? 'FDR Encashed: ' : 'Deposit Withdrawal: ') + name, type: 'deposit_withdrawal', acc: d.acc, amt, principal, link: id, fee: f.fee, feeCat: f.feeCat }, text3(d)), feeFx: f.feeFx };
+}
+export function withdrawSaving(id, d) {
+  const b = buildWithdraw(id, d); if (b.error) return b;
+  return batch(() => { commit(b); return ok(); });
+}
+function buildInterest(id, d) {
+  d = d || {}; if (!get('fdr', id)) return err('FDR not found');
+  const amt = Math.abs(num(d.amount)); if (amt <= 0) return err('Enter amount');
+  if (!d.acc || !get('acc', d.acc)) return err('Select the account');
+  const f = feeOf(d, str(d.acc));
+  return { t: Object.assign({ date: isDate(d.date) ? d.date : today(), desc: str(d.desc) || 'FDR Interest: ' + get('fdr', id).name, type: 'fdr_interest', acc: d.acc, amt, link: id, fee: f.fee, feeCat: f.feeCat }, text3(d)), feeFx: f.feeFx };
+}
+export function fdrInterest(id, d) {
+  const b = buildInterest(id, d); if (b.error) return b;
+  return batch(() => { commit(b); return ok(); });
+}
+function buildLoan(d) {
+  d = d || {}; const name = str(d.name), amt = Math.abs(num(d.amount)), person = str(d.person), type = d.type === 'received' ? 'received' : 'given';
+  if (!name) return err('Enter loan name');
+  if (amt <= 0) return err('Enter amount');
+  if (!person || !get('ppl', person)) return err('Select a person');
+  if (!validAcc(d.acc)) return err('Account not found');
+  if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ' + MAIN.sym.trim() + ' account');
+  const date = isDate(d.date) ? d.date : today(), f = feeOf(d, str(d.acc));
+  return { rec: ['loan', { name, type, person, amount: amt, date, due: isDate(d.due) ? d.due : '', rate: num(d.rate) }, 'LN'],
+    t: Object.assign({ date, desc: str(d.desc) || (type === 'given' ? 'Loan Given: ' : 'Loan Received: ') + name, type: type === 'given' ? 'loan_given' : 'loan_received', acc: str(d.acc), amt: type === 'given' ? -amt : amt, person, fee: f.fee, feeCat: f.feeCat }, text3(d)), feeFx: f.feeFx };
+}
+export function addLoan(d) {
+  const b = buildLoan(d); if (b.error) return b;
+  return batch(() => ok({ id: commit(b).link }));
+}
+function buildRepay(id, d, self) {
+  d = d || {}; const l = get('loan', id), D = getD(); if (!l) return err('Loan not found');
+  const mine = !!self && (self.type === 'loan_repay_received' || self.type === 'loan_repay_paid') && self.link === id;
+  if (D.loan[id].status !== 'Active' && !mine) return err('Loan is not active');
+  if (!validAcc(d.acc)) return err('Account not found');
+  const amt = Math.abs(num(d.amount)), left = r2(num(l.amount) - D.loan[id].paid + (mine ? Math.abs(num(self.amt)) : 0));
+  if (amt <= 0) return err('Enter amount');
+  if (amt > left + 0.005) return err('Repayment exceeds the remaining ' + left);
+  const given = l.type === 'given', f = feeOf(d, str(d.acc));
+  return { t: Object.assign({ date: isDate(d.date) ? d.date : today(), desc: str(d.desc) || 'Loan Repayment: ' + l.name, type: given ? 'loan_repay_received' : 'loan_repay_paid', acc: str(d.acc), amt: given ? amt : -amt, person: l.person, link: id, fee: f.fee, feeCat: f.feeCat }, text3(d)), feeFx: f.feeFx };
+}
+export function repayLoan(id, d) {
+  const b = buildRepay(id, d); if (b.error) return b;
+  return batch(() => { commit(b); return ok(); });
+}
+
+// ------------------------------------------------------------------ one door for the Add Entry form: any type, new or edited
+// d is what the form holds: type, date, amount, cur, rate, acc, from, to, cat, sub, person, prj, inv, link, paid,
+// name, bank, srate (interest % a year), maturity, due, fee, feeCat, desc, ref, note (+ reason when editing).
+function build(d, self) {
+  const type = str(d.type);
+  if (type === 'transfer') return buildTransfer(d);
+  if (type === 'new_deposit' || type === 'new_fdr') return buildSaving(type === 'new_fdr' ? 'fdr' : 'dep', Object.assign({}, d, { principal: d.amount, rate: d.srate, opened: d.date }));
+  if (type === 'deposit_withdrawal') return buildWithdraw(str(d.link), d, self);
+  if (type === 'fdr_interest') return buildInterest(str(d.link), d);
+  if (type === 'loan_given' || type === 'loan_received') return buildLoan(Object.assign({}, d, { type: type === 'loan_given' ? 'given' : 'received', rate: d.srate }));
+  if (type === 'loan_repay_received' || type === 'loan_repay_paid') return buildRepay(str(d.link), d, self);
+  return buildBasic(d);
+}
+export function saveEntry(d) {
+  d = d || {}; const b = build(d); if (b.error) return b;
+  return batch(() => { const c = commit(b, { row: d.type === 'transfer' ? { id: uid('TRF') } : null }); return ok({ id: c.row.id, link: c.link }); });
+}
+// One payment allocated to several things (the Allocate box of the form: so much to the dues, so much to a loan, the rest
+// for new work). Each part is an entry of its own type, so every figure follows the usual rules — the loan is lowered
+// only by the part the user gave to it. All parts are checked first, then saved together; `grp` ties them to each other.
+export function saveParts(parts) {
+  parts = (parts || []).filter(Boolean); if (!parts.length) return err('Nothing to save');
+  const built = []; for (const d of parts) { const b = build(d); if (b.error) return b; built.push(b); }
+  const grp = built.length > 1 ? uid('G') : undefined;
+  return batch(() => ok({ grp, ids: built.map(b => commit(b, { row: Object.assign(b.t.type === 'transfer' ? { id: uid('TRF') } : {}, { grp }) }).row.id) }));
+}
+// the Description an entry gets when none is typed (the form leaves the box empty for these, so a new name is followed)
+export function autoDesc(t) {
+  const n = { loan_given: 'Loan Given: ', loan_received: 'Loan Received: ', new_deposit: 'New Deposit: ', new_fdr: 'New FDR: ', loan_repay_received: 'Loan Repayment: ', loan_repay_paid: 'Loan Repayment: ', fdr_interest: 'FDR Interest: ' }[t.type];
+  const rec = t.link ? get('loan', t.link) || get('dep', t.link) || get('fdr', t.link) : null;
+  if (t.type === 'deposit_withdrawal') return rec ? (get('fdr', t.link) ? 'FDR Encashed: ' : 'Deposit Withdrawal: ') + rec.name : '';
+  return n ? (rec ? n + rec.name : '') : t.type === 'transfer' ? 'Transfer' : typeLabel(t.type);
+}
+const REC_NAME = { loan: 'loan', dep: 'deposit', fdr: 'FDR' };
+// Edit an entry — ANY type, and the type itself. The entry keeps its id, so its service fee, its place in the lists and its
+// edit history stay with it. What the old type left behind is looked after:
+//   · a loan / deposit / FDR entry keeps its record and the record is changed with it; when the type is changed to
+//     something else the record is removed (not allowed while repayments, withdrawals or interest hang on it);
+//   · a repayment, withdrawal or interest entry is checked again against its loan / deposit / FDR, leaving its own
+//     old amount out;
+//   · a net settlement has only its amount, date and note.
+// A service fee is changed through its entry; the interest and fee entries of an EMI plan come from the plan.
 export function editEntry(id, d) {
   if (!isAdmin()) return err('Only an Admin can edit entries');
   const orig = S.B.tx[id]; if (!orig || !isLive(orig)) return err('This entry cannot be edited');
-  if (NON_EDITABLE.indexOf(orig.type) >= 0) return err(typeLabel(orig.type) + ' entries cannot be edited — reverse it and enter it again.');
-  const reason = str(d && d.reason); if (!reason) return err('Enter a reason for this edit');
-  const b = buildBasic(d); if (b.error) return b;
+  if (orig.kind === 'fee') return err('A service fee is changed by editing the entry it belongs to');
+  if (orig.kind) return err('This entry comes from an EMI plan — change the plan instead');
+  d = d || {}; const reason = str(d.reason); if (!reason) return err('Enter a reason for this edit');
   const hist = (orig.hist || []).concat([{ at: new Date().toISOString(), by: ctx.name, reason,
-    prev: { amt: orig.amt, date: orig.date, desc: orig.desc, cat: orig.cat, acc: orig.acc, person: orig.person, note: orig.note } }]);
+    prev: { type: orig.type, amt: orig.type === 'settlement' ? num(orig.net) : orig.amt, date: orig.date, desc: orig.desc, cat: orig.cat, acc: orig.acc, to: orig.to, person: orig.person, note: orig.note } }]);
+  const type = str(d.type) || orig.type, D = getD();
+  if (orig.type === 'settlement') {
+    if (type !== 'settlement') return err('A net settlement moves no money, so it cannot become another type — reverse it instead');
+    const o = owed(D.ppl[orig.person]), amt = r2(Math.abs(num(d.amount))), max = r2(Math.max(num(orig.net), Math.min(o.recvDue, o.payDue) + num(orig.net)));
+    if (!(amt > 0)) return err('Enter amount'); if (amt > max + 0.005) return err('At most ' + max + ' can be netted off');
+    if (!isDate(d.date)) return err('Invalid date');
+    put('tx', Object.assign({}, orig, { date: d.date, net: amt, note: str(d.note), edited: 1, hist })); return ok({ id });
+  }
+  if (type === 'settlement') return err('Use “Net settle” on the person’s page to make a net settlement');
+  const b = build(Object.assign({}, d, { type }), orig); if (b.error) return b;
+  // the record this entry opened (a loan, a deposit, an FDR), and the other entries that hang on it
+  const own = OWNER[orig.type], ownId = own && orig.link && get(own, orig.link) ? orig.link : '', keepRec = !!ownId && !!b.rec && b.rec[0] === own;
+  const others = ownId ? list('tx').filter(t => t.link === ownId && t.id !== id && t.kind !== 'fee' && isLive(t)) : [];
+  if (ownId && !keepRec && others.length) return err('This ' + REC_NAME[own] + ' has ' + others.length + ' other entr' + (others.length > 1 ? 'ies' : 'y') + ' (repayment, withdrawal or interest). Reverse ' + (others.length > 1 ? 'them' : 'it') + ' first, or keep the type.');
+  if (keepRec && own === 'loan' && others.length) {
+    if (b.t.type !== orig.type) return err('This loan has repayments — reverse them before changing Loan Given ↔ Loan Received');
+    const paid = D.loan[ownId] ? D.loan[ownId].paid : 0; if (b.rec[1].amount < paid - 0.005) return err(paid + ' of this loan is already repaid — the amount cannot be less');
+  }
+  // a purchase on an EMI plan: the plan was worked out from this amount on this card
+  if (list('emi').some(p => (p.st || 'Active') === 'Active' && (p.txns || []).indexOf(id) >= 0) && (b.t.type !== 'expense' || b.t.acc !== orig.acc || Math.abs(num(b.t.amt) - num(orig.amt)) > 0.005))
+    return err('This purchase is on an EMI plan. Close or delete the plan first to change its type, card or amount.');
   return batch(() => {
-    const row = put('tx', Object.assign({}, b.t, { id, st: '', edited: 1, hist, by: orig.by, at: orig.at, link: orig.link || '', kind: orig.kind, batch: orig.batch }));
-    Object.keys(row).forEach(k => { if (row[k] === undefined) delete row[k]; });
-    postFee(row, row.fee, row.feeCat, b.feeFx);
+    if (ownId && !keepRec) remove(own, ownId);
+    const basic = !b.rec && !b.t.link;
+    commit(b, { rec: keepRec ? ownId : '', recOld: keepRec ? get(own, ownId) : null,
+      row: Object.assign({ id, st: '', edited: 1, hist, by: orig.by, at: orig.at, batch: orig.batch, grp: orig.grp }, basic && !own && LINKED_TYPES.indexOf(orig.type) < 0 && orig.link ? { link: orig.link } : null) });
+    if (keepRec) others.forEach(t => {                // what the linked entries copied from the record follows it
+      if (own === 'loan' && t.person !== b.rec[1].person) patch('tx', t.id, { person: b.rec[1].person });
+      if (own !== 'loan' && t.type === 'deposit_withdrawal' && num(t.principal) !== b.rec[1].principal) patch('tx', t.id, { principal: b.rec[1].principal });
+    });
+    emiSync();
     return ok({ id });
   });
 }
@@ -161,72 +317,14 @@ export function setProject(id, prj) {
   if (prj && !get('prj', prj)) return err('Project not found');
   return batch(() => { patch('tx', id, { prj: prj || '' }); list('tx').forEach(f => { if (f.link === id && f.kind === 'fee') patch('tx', f.id, { prj: prj || '' }); }); return ok(); });
 }
+// Net settlement: what they owe you is set off against what you owe them — dues against dues. Loans stay as they are
+// (a loan is lowered only by a Loan Repayment), and so does the credit of an overpayment.
 export function settleNet(personId) {
   const p = get('ppl', personId), d = getD().ppl[personId]; if (!p || !d) return err('Person not found');
-  const amt = r2(Math.min(d.recv, d.pay)); if (amt <= 0) return err('No overlap to net off');
+  const o = owed(d), amt = r2(Math.min(o.recvDue, o.payDue));
+  if (amt <= 0) return err(o.recvLoan > 0 || o.payLoan > 0 ? 'Nothing to net off — a loan is not netted here. Record a Loan Repayment instead.' : 'No overlap to net off');
   postTxn({ id: uid('STL'), desc: 'Net Settlement with ' + p.name, type: 'settlement', amt: 0, net: amt, person: personId, note: 'Netted ' + amt + ' of receivable against payable' });
   return ok({ amount: amt });
-}
-
-// ------------------------------------------------------------------ deposits, FDR, loans
-const validAcc = a => !a || !!get('acc', a);
-export function addSaving(kind, d) {
-  d = d || {}; const fdr = kind === 'fdr', name = str(d.name), p = Math.abs(num(d.principal));
-  if (!name) return err('Enter a name');
-  if (p <= 0) return err('Enter the principal amount');
-  if (!validAcc(d.acc)) return err('Account not found');
-  if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ' + MAIN.sym.trim() + ' account');
-  const opened = isDate(d.opened) ? d.opened : isDate(d.date) ? d.date : today();
-  return batch(() => {
-    const rec = put(fdr ? 'fdr' : 'dep', { id: uid(fdr ? 'FDR' : 'DEP'), name, bank: str(d.bank), principal: p, rate: num(d.rate), opened, maturity: isDate(d.maturity) ? d.maturity : '' });
-    const row = postTxn({ date: opened, desc: (fdr ? 'New FDR: ' : 'New Deposit: ') + name, type: fdr ? 'new_fdr' : 'new_deposit', acc: str(d.acc), amt: -p, link: rec.id });
-    specialFee(row, d);
-    return ok({ id: rec.id });
-  });
-}
-export function withdrawSaving(id, d) {
-  d = d || {}; const coll = get('dep', id) ? 'dep' : get('fdr', id) ? 'fdr' : '', D = getD();
-  if (!coll) return err('Deposit not found');
-  if (D[coll][id].status !== 'Active') return err('It is not active');
-  if (!d.acc || !get('acc', d.acc)) return err('Select the account that receives the money');
-  const principal = D[coll][id].principal, amt = Math.abs(num(d.amount)) || principal, name = get(coll, id).name;
-  return batch(() => {
-    const row = postTxn({ date: isDate(d.date) ? d.date : today(), desc: (coll === 'fdr' ? 'FDR Encashed: ' : 'Deposit Withdrawal: ') + name, type: 'deposit_withdrawal', acc: d.acc, amt, principal, link: id });
-    specialFee(row, d); return ok();
-  });
-}
-export function fdrInterest(id, d) {
-  d = d || {}; if (!get('fdr', id)) return err('FDR not found');
-  const amt = Math.abs(num(d.amount)); if (amt <= 0) return err('Enter amount');
-  if (!d.acc || !get('acc', d.acc)) return err('Select the account');
-  return batch(() => { const row = postTxn({ date: isDate(d.date) ? d.date : today(), desc: 'FDR Interest: ' + get('fdr', id).name, type: 'fdr_interest', acc: d.acc, amt, link: id }); specialFee(row, d); return ok(); });
-}
-export function addLoan(d) {
-  d = d || {}; const name = str(d.name), amt = Math.abs(num(d.amount)), person = str(d.person), type = d.type === 'received' ? 'received' : 'given';
-  if (!name) return err('Enter loan name');
-  if (amt <= 0) return err('Enter amount');
-  if (!person || !get('ppl', person)) return err('Select a person');
-  if (!validAcc(d.acc)) return err('Account not found');
-  if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ' + MAIN.sym.trim() + ' account');
-  const date = isDate(d.date) ? d.date : today();
-  return batch(() => {
-    const rec = put('loan', { id: uid('LN'), name, type, person, amount: amt, date, due: isDate(d.due) ? d.due : '', rate: num(d.rate) });
-    const row = postTxn({ date, desc: (type === 'given' ? 'Loan Given: ' : 'Loan Received: ') + name, type: type === 'given' ? 'loan_given' : 'loan_received', acc: str(d.acc), amt: type === 'given' ? -amt : amt, person, link: rec.id });
-    specialFee(row, d); return ok({ id: rec.id });
-  });
-}
-export function repayLoan(id, d) {
-  d = d || {}; const l = get('loan', id), D = getD(); if (!l) return err('Loan not found');
-  if (D.loan[id].status !== 'Active') return err('Loan is not active');
-  if (!validAcc(d.acc)) return err('Account not found');
-  const amt = Math.abs(num(d.amount)), left = r2(num(l.amount) - D.loan[id].paid);
-  if (amt <= 0) return err('Enter amount');
-  if (amt > left + 0.005) return err('Repayment exceeds the remaining ' + left);
-  const given = l.type === 'given';
-  return batch(() => {
-    const row = postTxn({ date: isDate(d.date) ? d.date : today(), desc: 'Loan Repayment: ' + l.name, type: given ? 'loan_repay_received' : 'loan_repay_paid', acc: str(d.acc), amt: given ? amt : -amt, person: l.person, link: id });
-    specialFee(row, d); return ok();
-  });
 }
 
 // ------------------------------------------------------------------ master data

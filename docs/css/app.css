@@ -190,6 +190,22 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;co
 .q span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .q .qi{width:50px;height:50px;border-radius:17px;display:grid;place-items:center;background:var(--pl);background:color-mix(in srgb,var(--c,var(--pr)) 12%,#fff);color:var(--c,var(--pr));transition:transform .12s}
 .q:active .qi{transform:scale(.93)}.q:hover .qi{transform:translateY(-1px)}
+/* the Dashboard's shortcuts: two tabs over one card — Quick Pages at the left, Quick Entry at the far right.
+   Only the open tab has a background: the card's own, and it runs into the card (the corner of the card under the
+   tab is square, and a small curve joins the tab's foot to the card's top edge). The other tab is plain text. */
+.qs{margin-bottom:14px}
+.qtabs{display:flex;justify-content:space-between;align-items:flex-end}
+.qtab{position:relative;display:inline-flex;align-items:center;gap:7px;height:40px;padding:0 18px;border:0;background:none;border-radius:16px 16px 0 0;font-size:12.5px;font-weight:700;color:var(--t2);transition:color .15s}
+.qtab svg{opacity:.75}.qtab:hover{color:var(--tx)}
+.qtab.on{z-index:1;background:var(--sf);color:var(--ph);box-shadow:0 -1px 2px rgba(15,27,45,.04)}.qtab.on svg{opacity:1}
+.qtab.on::after{content:"";position:absolute;bottom:0;width:16px;height:16px;pointer-events:none}
+.qtab:first-child.on::after{left:100%;background:radial-gradient(circle at 100% 0,transparent 15.5px,var(--sf) 16px)}
+.qtab:last-child.on::after{right:100%;background:radial-gradient(circle at 0 0,transparent 15.5px,var(--sf) 16px)}
+.qs .qa{margin:0;align-items:start}
+.qs[data-t=pages] .qa{border-top-left-radius:0}.qs[data-t=entry] .qa{border-top-right-radius:0}
+.qs .q span:last-child{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.25;text-align:center}
+.qs .q.x{animation:qin .22s ease-out both}
+@keyframes qin{from{opacity:0;transform:translateY(-6px)}}
 .qa.sm{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;padding:10px 4px 4px;margin-bottom:12px;max-width:560px}
 .qa.sm .q{gap:5px;font-size:11px;padding:2px 1px 6px}.qa.sm .q .qi{width:42px;height:42px;border-radius:14px}
 /* a search box with its icon, at the right of a page's top row */
@@ -215,7 +231,7 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;co
   .qa{grid-template-columns:repeat(8,1fr);padding:16px 10px 10px}
   @keyframes coin{from{transform:translateX(-300px)}}
 }
-@media(prefers-reduced-motion:reduce){.bal .coin,.bal .v{animation:none!important}}
+@media(prefers-reduced-motion:reduce){.bal .coin,.bal .v,.qs .q.x{animation:none!important}}
 
 /* sheets (detail panels and forms) */
 .layer{position:fixed;inset:0;z-index:200;background:rgba(15,27,45,.5);display:flex;justify-content:flex-end}

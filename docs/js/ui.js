@@ -12,8 +12,24 @@ document.addEventListener('change', e => { const el = e.target.closest('[data-c]
 
 // ---------------------------------------------------------------- icons (line drawings, coloured by the text colour) and profile pictures
 const IC = {
-  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
-  cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20.5 7H6"/>',
+  home: '<path d="M3.5 10.8 12 3.6l8.5 7.2"/><path d="M5.5 9.3V19A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V9.3"/><path d="M10 20.5v-5a2 2 0 0 1 4 0v5"/>',
+  bag: '<path d="M5.6 8h12.8l1 11.3a1.6 1.6 0 0 1-1.6 1.7H6.2a1.6 1.6 0 0 1-1.6-1.7z"/><path d="M8.8 11.2V7.2a3.2 3.2 0 0 1 6.4 0v4"/>',
+  list: '<rect x="4" y="3.5" width="16" height="17" rx="2.8"/><path d="M8 8.5h.01M8 12h.01M8 15.5h.01"/><path d="M11.5 8.5H16M11.5 12H16M11.5 15.5H16"/>',
+  // money: a payment going out, a payment coming in, a loan (a coin handed over), a loan coming back / going back
+  pay: '<rect x="2.5" y="10" width="14" height="10" rx="2.2"/><circle cx="9.5" cy="15" r="2"/><path d="M16.5 3H21v4.5"/><path d="m21 3-5.2 5.2"/>',
+  recv: '<rect x="2.5" y="10" width="14" height="10" rx="2.2"/><circle cx="9.5" cy="15" r="2"/><path d="M20.5 8.2H16V3.7"/><path d="m16 8.2 5-5.2"/>',
+  loan: '<circle cx="14.5" cy="6.8" r="3.4"/><path d="M2.5 15h3.2a3 3 0 0 1 1.3.3l3 1.5h3.5a1.6 1.6 0 0 1 0 3.2H9.5"/><path d="M2.5 20.8h8.8a4 4 0 0 0 2.2-.7l6.9-4.6a1.5 1.5 0 0 0-1.6-2.5L15 15.2"/>',
+  retin: '<path d="M20 5v6a3.5 3.5 0 0 1-3.5 3.5h-12"/><path d="M9 10l-4.5 4.5L9 19"/>',
+  retout: '<path d="M4 19v-6a3.5 3.5 0 0 1 3.5-3.5h12"/><path d="m15 5 4.5 4.5L15 14"/>',
+  later: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  adv: '<path d="m5 7 5 5-5 5"/><path d="m13 7 5 5-5 5"/>',
+  owed: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 10.5-5.1"/><path d="M21.5 17H15"/><path d="M17.5 14.5 15 17l2.5 2.5"/>',
+  owe: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 10.5-5.1"/><path d="M15 17h6.5"/><path d="m19 14.5 2.5 2.5-2.5 2.5"/>',
+  lock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/><path d="M12 14.5v2"/>',
+  pct: '<path d="m6 18 12-12"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/>',
+  flag: '<path d="M5.5 21V4"/><path d="M5.5 4.5h12l-2.5 4 2.5 4h-12"/>',
+  bolt: '<path d="M13 2.8 5 13.5h6l-1 7.7 8-10.7h-6z"/>',
+  upc: '<path d="m6 14.5 6-6 6 6"/>',
   bank: '<path d="M3 9.5 12 4l9 5.5"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>',
   grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
   book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/>',
@@ -48,6 +64,7 @@ const IC = {
   shield: '<path d="M12 3 4.5 6v5.5c0 4.5 3.1 8 7.5 9.5 4.4-1.5 7.5-5 7.5-9.5V6z"/><path d="m9 12 2.2 2.2L15.2 10"/>',
   coins: '<ellipse cx="9" cy="7.5" rx="5.5" ry="3"/><path d="M3.5 7.5v4.5c0 1.7 2.5 3 5.5 3M3.5 12v4.5c0 1.7 2.5 3 5.5 3"/><ellipse cx="15.5" cy="14" rx="5" ry="2.8"/><path d="M10.5 14v3.7c0 1.5 2.2 2.8 5 2.8s5-1.3 5-2.8V14"/>'
 };
+IC.cart = IC.bag;                                // the old name of the shopping icon
 export const ic = (name, size = 22, sw = 1.9) => '<svg class="ic" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + sw + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (IC[name] || '') + '</svg>';
 export const ico = (name, cls) => '<div class="ico' + (cls ? ' ' + cls : '') + '">' + ic(name, 19) + '</div>';
 // A profile picture is kept in the user's record as a small data: image (made in Settings). Anything else is shown as the initial.

@@ -2,16 +2,17 @@
 import { S, get, list, getD } from './store.js';
 import * as A from './actions.js';
 import { pages, acts, inputs, h, sheet, ask, menu, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, pref, setPref, showPage, view, choose, ic, ico, avatar, greeting, hue, bcard } from './ui.js';
-import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, NON_EDITABLE, standing, srcLabel } from './ledger.js';
+import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, standing, owed, srcLabel } from './ledger.js';
 import { cardOverview, EMI_MONTHS, installment } from './cards.js';
 import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, byDateAsc, lc, MAIN } from './util.js';
 import { openEntry, accountForm, personForm, prjOpts } from './form.js';
 
 export const nm = (coll, id) => { const r = S.B[coll][id]; return r && !r.d ? r.name : id ? '(deleted)' : ''; };
 // entry type → icon and its colour
-const ICON = { income: ['in', 'g'], expense: ['out', 'rd'], credit_purchase: ['bill', 'o'], transfer: ['swap', 'bl'], loan_given: ['cash', 'vi'], loan_received: ['cash', 'vi'], loan_repay_received: ['in', 'vi'], loan_repay_paid: ['out', 'vi'], add_receivable: ['in', 'n'], add_payable: ['out', 'n'],
-  receive_payment: ['in', 'g'], make_payment: ['out', 'o'], advance_payment: ['out', 'o'], pay_bill: ['bill', 'o'], new_investment: ['trend', 'bl'], profit_received: ['trend', 'g'], capital_withdrawal: ['trend', 'o'], new_deposit: ['safe', 'bl'], deposit_withdrawal: ['safe', 'g'], new_fdr: ['safe', 'bl'], fdr_interest: ['safe', 'g'],
-  adjustment: ['sliders', 'n'], opening_balance: ['check', 'n'], settlement: ['swap', 'n'] };
+// (a payment and a loan never share an icon: a payment is a note with an arrow, a loan is a coin handed over, its repayment a turning arrow)
+const ICON = { income: ['in', 'g'], expense: ['out', 'rd'], credit_purchase: ['later', 'o'], transfer: ['swap', 'bl'], loan_given: ['loan', 'vi'], loan_received: ['loan', 'vi'], loan_repay_received: ['retin', 'vi'], loan_repay_paid: ['retout', 'vi'], add_receivable: ['owed', 'n'], add_payable: ['owe', 'n'],
+  receive_payment: ['recv', 'g'], make_payment: ['pay', 'o'], advance_payment: ['adv', 'o'], pay_bill: ['bill', 'o'], new_investment: ['trend', 'bl'], profit_received: ['coins', 'g'], capital_withdrawal: ['trend', 'o'], new_deposit: ['safe', 'bl'], deposit_withdrawal: ['safe', 'g'], new_fdr: ['lock', 'bl'], fdr_interest: ['pct', 'g'],
+  adjustment: ['sliders', 'n'], opening_balance: ['flag', 'n'], settlement: ['swap', 'n'] };
 const ACC_ICON = { cash: 'cash', bank: 'bank', mfs: 'phone', wallet: 'globe', cc: 'card' }, ACC_KIND = { cash: 'Cash', bank: 'Bank', mfs: 'Mobile banking', wallet: 'Wallet', cc: 'Credit card' };
 // The colour of an account: close to its brand's when the name is a known one (bKash, Nagad, a bank, a wallet…), green for cash,
 // otherwise one of a fixed set. Used lightly: a tint behind the name and the colour of the icon.
@@ -61,17 +62,24 @@ acts.tx = el => {
     if (t.ref) x += kv('Reference', h(t.ref)); if (t.note) x += kv('Notes', h(t.note));
     fees.forEach(f => { x += kv('Service fee · ' + h(nm('cat', f.cat)), money(Math.abs(f.amt)), 'neg'); });
     if (t.kind === 'fee' && D.parentOf[id]) x += kv('Fee of', '<button class="lnk" data-a="tx" data-id="' + h(t.link) + '">' + h(D.parentOf[id].desc) + '</button>');
+    const parts = t.grp ? list('tx').filter(o => o.grp === t.grp && !o.d && o.kind !== 'fee') : [];
     x += kv('Entered by', h((t.by || '—') + (t.at ? ' · ' + niceDate(String(t.at).slice(0, 10)) : ''))) + '</div>';
+    // one payment that was allocated to several things: its parts, each an entry of its own
+    if (parts.length > 1) x += card('One payment of ' + money(parts.reduce((a, o) => a + (isLive(o) ? Math.abs(num(o.amt)) : 0), 0)) + ' — allocated', '<div class="rows">' + parts.sort(byDateDesc).map(o => '<button class="row" ' + (o.id === id ? 'disabled style="cursor:default;color:inherit"' : 'data-a="tx" data-id="' + h(o.id) + '"') + '><div class="m"><div class="t">' + h(typeLabel(o.type)) + (o.id === id ? ' <span class="tag">this entry</span>' : '') + (o.st === 'R' ? ' <span class="tag rd">Reversed</span>' : '') + '</div><div class="d">' + h(o.desc || '') + '</div></div><div class="a">' + money(Math.abs(num(o.amt))) + '</div></button>').join('') + '</div>');
     if (fxv) { const sym = symOf(B, fxv.cur).trim(), lbl = { withdrawn: 'withdrawn', fee: 'paid as fee', spent: 'spent', exchanged: 'exchanged' };
       x += card(MAIN.sym.trim() + ' value — actually received', fxv.segs.map(s => kv(units(s.u, sym) + ' ' + lbl[s.kind] + ' on ' + shortDate(s.date) + ' @ ' + MAIN.sym + r2(s.rate), money(s.u * s.rate))).join('') + Object.keys(fxv.open).map(k => kv(units(fxv.open[k], sym) + ' still in ' + h(k) + ' @ standard ' + MAIN.sym.trim() + fxv.std, money(fxv.open[k] * fxv.std))).join('') + kv('Counted as income', money(fxv.value), 'tot') +
         (fxv.openUnits > 0 ? '<div class="hint">Money not yet withdrawn is counted at the standard rate in Settings and updates when you withdraw it.</div>' : '')); }
-    if (t.hist && t.hist.length) x += card('Edit history', t.hist.map(e => '<div class="kv"><span>' + h((e.at ? niceDate(String(e.at).slice(0, 10)) + ' · ' : '') + (e.by || '')) + '<br><span class="sm">' + h(e.reason || '') + '</span></span><span>' + (e.prev && e.prev.amt !== undefined ? 'was ' + money(e.prev.amt) : '') + '</span></div>').join(''));
+    if (t.hist && t.hist.length) x += card('Edit history', t.hist.map(e => '<div class="kv"><span>' + h((e.at ? niceDate(String(e.at).slice(0, 10)) + ' · ' : '') + (e.by || '')) + '<br><span class="sm">' + h(e.reason || '') + '</span></span><span>' + (e.prev && e.prev.amt !== undefined ? 'was ' + money(e.prev.amt) : '') + (e.prev && e.prev.type && e.prev.type !== t.type ? '<br><span class="sm mut">' + h(typeLabel(e.prev.type)) + '</span>' : '') + '</span></div>').join(''));
     if (live && A.isAdmin()) {
       x += '<div class="menu noprint">';
-      if (NON_EDITABLE.indexOf(t.type) < 0 && !t.kind) x += '<button class="btn" data-a="editEntry" data-id="' + h(id) + '">✏️ Edit</button>';
+      // every entry can be edited, and its type changed. A service fee is a part of its entry, so Edit opens that entry;
+      // the interest and fee of an EMI plan are made by the plan.
+      if (!t.kind) x += '<button class="btn" data-a="editEntry" data-id="' + h(id) + '">✏️ Edit</button>';
+      else if (t.kind === 'fee' && D.parentOf[id]) x += '<button class="btn" data-a="editEntry" data-id="' + h(t.link) + '">✏️ Edit (the fee is changed in its entry)</button>';
       if (isCard && !onPlan && !t.kind && accCur(B, t.acc) === 'BDT') x += '<button class="btn" data-a="toEmi" data-id="' + h(id) + '">💳 Convert to EMI (instalments)</button>';
       if (!t.kind) x += '<button class="btn d" data-a="reverse" data-id="' + h(id) + '">↩ Reverse this entry</button>';
       x += '</div>';
+      if (t.kind === 'emi') x += '<div class="hint">This entry is made by an EMI plan. To change it, open the card and change or close the plan.</div>';
     }
     return x;
   } });
@@ -90,16 +98,43 @@ export function emiForm(txnIds) {
 
 // ---------------------------------------------------------------- Dashboard
 // Laid out like a banking app: the profile picture and a greeting, the account card with "Tap for balance",
-// a grid of shortcuts, then the figures. Balances stay hidden until the user asks for them, and are hidden again
+// the shortcuts under two tabs (Quick Pages · Quick Entry), then the figures. Balances stay hidden until the user asks for them, and are hidden again
 // when the Dashboard is left, the app is put in the background, or it is locked.
 let balOn = false;
 const MASK = '• • • • •';
 const dashAcc = () => { let id = ''; try { id = localStorage.getItem('dh_dash_acc') || ''; } catch (e) { /* ignore */ } const a = id ? get('acc', id) : null; return a && a.st !== 'Inactive' ? a : null; };
 const accSub = a => (ACC_KIND[a.type] || a.type) + ((a.cur || 'BDT') !== 'BDT' ? ' · ' + a.cur : '');
-const q = (icon, label, color, attrs) => '<button class="q" ' + attrs + '><span class="qi" style="--c:' + color + '">' + ic(icon, 24) + '</span><span>' + label + '</span></button>';
+const q = (icon, label, color, attrs, cls) => '<button class="q' + (cls || '') + '" ' + attrs + '><span class="qi" style="--c:' + color + '">' + ic(icon, 24) + '</span><span>' + label + '</span></button>';
+// The shortcuts: two tabs over one card — Quick Pages at the left, Quick Entry at the far right. The open tab shares the
+// card's background and runs into it. Two rows are shown; the last tile ("All pages" / "All entries") opens the rest in
+// new rows under them. The tab that was open is remembered on the device.
+// Quick Pages: page, icon, name, colour. The first seven leave out what the bottom menu already has (Shopping, Entries).
+const QPAGES = [['accounts', 'bank', 'Accounts', '#0D9488'], ['income', 'in', 'Income', '#059669'], ['expense', 'out', 'Expense', '#E11D48'], ['payments', 'pay', 'Payments', '#7C3AED'],
+  ['people', 'users', 'Debts &amp; Credits', '#D97706'], ['investments', 'trend', 'Investments', '#2563EB'], ['reports', 'chart', 'Reports', '#4F46E5'],
+  ['entries', 'list', 'Entries', '#2563EB'], ['shopping', 'bag', 'Shopping', '#0891B2'], ['projects', 'folder', 'Projects', '#D97706'], ['tax', 'tax', 'Income Tax', '#DC2626'], ['categories', 'tag', 'Categories', '#0D9488'], ['settings', 'sliders', 'Settings', '#475569']];
+// Quick Entry: entry type, icon, name, colour — every type of the Add Entry form ("credit" = an expense bought on credit, বাকি).
+const QENTRY = [['expense', 'out', 'Expense', '#E11D48'], ['income', 'in', 'Income', '#059669'], ['transfer', 'swap', 'Transfer', '#2563EB'], ['receive_payment', 'recv', 'Receive Payment', '#0D9488'],
+  ['make_payment', 'pay', 'Make Payment', '#7C3AED'], ['pay_bill', 'bill', 'Pay Bill', '#D97706'], ['credit', 'later', 'Buy on Credit', '#DB2777'],
+  ['advance_payment', 'adv', 'Advance Payment', '#4F46E5'], ['add_receivable', 'owed', 'Add Receivable', '#059669'], ['add_payable', 'owe', 'Add Payable', '#DC2626'], ['loan_given', 'loan', 'Loan Given', '#D97706'],
+  ['loan_received', 'loan', 'Loan Received', '#7C3AED'], ['loan_repay_received', 'retin', 'Loan Repaid to Me', '#059669'], ['loan_repay_paid', 'retout', 'Repay a Loan', '#E11D48'], ['new_investment', 'trend', 'New Investment', '#2563EB'],
+  ['profit_received', 'coins', 'Profit Received', '#059669'], ['capital_withdrawal', 'down', 'Capital Withdrawal', '#D97706'], ['new_deposit', 'safe', 'New Deposit', '#2563EB'], ['new_fdr', 'lock', 'New FDR', '#0891B2'],
+  ['deposit_withdrawal', 'up', 'Withdraw Deposit / FDR', '#0D9488'], ['fdr_interest', 'pct', 'FDR Interest', '#059669'], ['adjustment', 'sliders', 'Adjustment', '#475569'], ['opening_balance', 'flag', 'Opening Balance', '#475569']];
+const QSHOWN = 7;
+let qOpen = false;
+const qTab = () => { try { return localStorage.getItem('dh_qtab') === 'entry' ? 'entry' : 'pages'; } catch (e) { return 'pages'; } };
+function quick() {
+  const tab = qTab(), entry = tab === 'entry', all = entry ? QENTRY : QPAGES;
+  const tile = (x, cls) => q(x[1], x[2], x[3], entry ? 'data-a="addEntry" data-type="' + (x[0] === 'credit' ? 'expense" data-credit="1' : x[0]) + '"' : 'data-a="nav" data-nav="' + x[0] + '"', cls);
+  const tb = (key, icon, label) => '<button class="qtab' + (tab === key ? ' on' : '') + '" role="tab" id="qt-' + key + '" aria-selected="' + (tab === key) + '" aria-controls="qpanel" data-a="qTab" data-t="' + key + '">' + ic(icon, 16, 2.2) + '<span>' + label + '</span></button>';
+  return '<section class="qs" data-t="' + tab + '"><div class="qtabs" role="tablist" aria-label="Shortcuts">' + tb('pages', 'grid', 'Quick Pages') + tb('entry', 'bolt', 'Quick Entry') + '</div>' +
+    '<div class="qa" id="qpanel" role="tabpanel" aria-labelledby="qt-' + tab + '">' + all.slice(0, QSHOWN).map(x => tile(x)).join('') +
+    q(qOpen ? 'upc' : 'grid', qOpen ? 'Show less' : entry ? 'All entries' : 'All pages', '#475569', 'data-a="qMore" aria-expanded="' + qOpen + '"', ' qm') + (qOpen ? all.slice(QSHOWN).map(x => tile(x, ' x')).join('') : '') + '</div></section>';
+}
+acts.qTab = el => { const key = el.dataset.t, kb = el.matches(':focus-visible'); try { localStorage.setItem('dh_qtab', key); } catch (e) { /* ignore */ } qOpen = false; render(); const b = document.getElementById('qt-' + key); if (b && kb) b.focus(); };
+acts.qMore = () => { qOpen = !qOpen; render(); };
 // the same, small: the row of actions at the top of a page
 export const qs = (icon, label, color, attrs, title) => '<button class="q" ' + attrs + ' title="' + title + '" aria-label="' + title + '"><span class="qi" style="--c:' + color + '">' + ic(icon, 20) + '</span><span>' + label + '</span></button>';
-pages.dashboard = { title: 'Dashboard', leave() { balOn = false; }, render() {
+pages.dashboard = { title: 'Dashboard', leave() { balOn = false; qOpen = false; }, render() {
   const B = S.B, D = getD(), b = balances(B, D), r = range('dash'), p = periodSummary(B, D, r.from, r.to), cc = cardOverview(B, D, today());
   const fxTxt = Object.keys(b.foreign).filter(c => b.foreign[c]).map(c => units(b.foreign[c], symOf(B, c).trim())).join(' + ');
   const todo = list('shop').filter(i => i.st !== 'P'), ready = todo.filter(i => A.shopStatus(i) === 'READY').length;
@@ -114,9 +149,8 @@ pages.dashboard = { title: 'Dashboard', leave() { balOn = false; }, render() {
     '<div class="l" style="margin-top:12px">' + label + '</div>' +
     '<button class="bal" data-a="balToggle" data-on="' + (balOn ? 1 : 0) + '" aria-pressed="' + balOn + '" aria-label="' + (balOn ? 'Hide the balance' : 'Show the balance') + '"><span class="coin"' + (MAIN.sym.trim().length > 1 ? ' style="font-size:12px"' : '') + '>' + (balOn ? ic('eyeoff', 18) : MAIN.sym.trim()) + '</span><span class="v">' + (balOn ? value + (approx ? '<small>' + approx + '</small>' : '') : 'Tap for balance') + '</span></button>' +
     '<div class="nwr"><span class="l">Net Worth</span>' + (balOn && fxTxt ? '<span class="fx">incl. ' + h(fxTxt) + '</span>' : '') + '<span class="v2' + (balOn ? '' : ' msk') + '">' + (balOn ? money(b.netWorth) : MASK) + '</span></div></div></section>';
-  x += '<div class="qa">' + q('out', 'Expense', '#E11D48', 'data-a="addEntry" data-type="expense"') + q('in', 'Income', '#059669', 'data-a="addEntry" data-type="income"') + q('swap', 'Transfer', '#2563EB', 'data-a="addEntry" data-type="transfer"') + q('cash', 'Payment', '#7C3AED', 'data-a="addEntry" data-type="receive_payment"') +
-    q('bill', 'Pay Bill', '#D97706', 'data-a="addEntry" data-type="pay_bill"') + q('cart', 'Shopping', '#0891B2', 'data-a="nav" data-nav="shopping"') + q('chart', 'Reports', '#4F46E5', 'data-a="nav" data-nav="reports"') + q('grid', 'All pages', '#475569', 'data-a="more"') + '</div>';
-  if (todo.length) x += '<button class="strip" data-a="nav" data-nav="shopping">' + ico('cart', 'bl') + '<span class="m"><b>' + todo.length + '</b> item' + (todo.length > 1 ? 's' : '') + ' to buy' + (ready ? ' · <span class="pos b">' + ready + ' ready to check out</span>' : '') + '</span><span class="go">' + ic('right', 18) + '</span></button>';
+  x += quick();
+  if (todo.length) x += '<button class="strip" data-a="nav" data-nav="shopping">' + ico('bag', 'bl') + '<span class="m"><b>' + todo.length + '</b> item' + (todo.length > 1 ? 's' : '') + ' to buy' + (ready ? ' · <span class="pos b">' + ready + ' ready to check out</span>' : '') + '</span><span class="go">' + ic('right', 18) + '</span></button>';
   x += '<div class="sec"><span>Income &amp; expense</span></div>' + periodBar('dash') + '<div class="grid">' + kpi('Income', money(p.inc), 'pos', [p.prj ? 'incl. project profit ' + money(p.prj) : '', p.chg ? 'after ' + money(p.chg) + ' charges' : ''].filter(Boolean).join(' · '), 'goInc') + kpi('Expense', money(p.exp), 'neg', '', 'goExp') + kpi('Net surplus', money(p.net), p.net >= 0 ? 'pos' : 'neg') + kpi('Received', money(p.rec), '', '', 'goPay') + kpi('Paid', money(p.pay), '', '', 'goPay') + '</div>';
   // Balances: a coloured card. Hidden, it is only its heading with "Show"; shown, the boxes are inside it.
   x += '<section class="balc"><div class="bch"><span class="bct">' + ic('wallet', 20) + '<span><b>Balances</b><small>' + (balOn ? 'Cash, bank, deposits, investments and dues' : 'Hidden — tap Show to see them') + '</small></span></span><button class="eyeb" data-a="balToggle" data-on="' + (balOn ? 1 : 0) + '">' + ic(balOn ? 'eyeoff' : 'eye', 15) + (balOn ? 'Hide' : 'Show') + '</button></div>';
@@ -215,7 +249,7 @@ pages.accounts = { title: 'Accounts', render() {
   // an account: at the left its name on a light tint of its own colour, at the right the amount; a note (the value in ৳ of a foreign balance) goes under the card
   const acCard = a => accCard(a, D.acc[a.id] || 0, B);
   let x = '<div class="qa sm noprint">' + qs('bank', 'Account', '#059669', 'data-a="addAcc"', 'Add an account') + qs('card', 'Card', '#7C3AED', 'data-a="addAcc" data-type="cc"', 'Add a credit card') + qs('safe', 'Deposit', '#2563EB', 'data-a="addEntry" data-type="new_deposit"', 'Open a deposit (DPS)') + qs('safe', 'FDR', '#0891B2', 'data-a="addEntry" data-type="new_fdr"', 'Open an FDR') +
-    qs('cash', 'Loan', '#D97706', 'data-a="addEntry" data-type="loan_given"', 'Give or take a loan') + qs('swap', 'Transfer', '#475569', 'data-a="addEntry" data-type="transfer"', 'Transfer between accounts') + '</div>';
+    qs('loan', 'Loan', '#D97706', 'data-a="addEntry" data-type="loan_given"', 'Give or take a loan') + qs('swap', 'Transfer', '#475569', 'data-a="addEntry" data-type="transfer"', 'Transfer between accounts') + '</div>';
   x += '<div class="grid">' + kpi('Available (' + MAIN.sym.trim() + ')', money(b.liquid)) + kpi('Foreign wallets', '≈ ' + money(b.foreignBdt)) + kpi('Deposits & FDR', money(b.dep + b.fdr)) + (cc.length ? kpi('Credit card due', money(-b.cc), b.cc < 0 ? 'neg' : '') : '') + '</div>';
   x += '<div class="sec">Cash, bank, mobile &amp; wallets</div><div class="grid x">' + (accs.filter(a => a.st !== 'Inactive').map(acCard).join('') || '<div class="empty">No accounts yet</div>') + accs.filter(a => a.st === 'Inactive').map(acCard).join('') + '</div>';
   if (cc.length) x += '<div class="sec">Credit cards</div><div class="grid x">' + cc.map(c => bcard({ attrs: 'data-a="card" data-id="' + h(c.id) + '"', color: accColor({ name: c.name, type: 'cc' }), icon: 'card', name: h(c.name), amount: money(c.outstanding), amountCls: c.outstanding ? 'neg' : '', label: 'Outstanding',
@@ -234,7 +268,7 @@ pages.accounts = { title: 'Accounts', render() {
   // Loans: in the same two parts as an entry — who and what at the left; what is left, and the date, at the right
   const loans = list('loan');
   if (loans.length) x += '<div class="sec">Loans</div><div class="card"><div class="rows">' + loans.sort((a, b) => (a.date < b.date ? 1 : -1)).map(l => { const s = D.loan[l.id], left = r2(num(l.amount) - s.paid), gave = l.type === 'given', on = s.status === 'Active', late = on && l.due && l.due < today();
-    return '<button class="row tx ' + (gave ? 't-in' : 't-out') + (on ? '' : ' rev') + '" data-a="loan" data-id="' + h(l.id) + '">' + ico('cash', 'vi') + '<div class="m"><div class="t">' + h(l.name) + '</div><div class="d">' + h(nm('ppl', l.person)) + ' · ' + (gave ? 'you gave ' : 'you took ') + money(l.amount) + '</div>' +
+    return '<button class="row tx ' + (gave ? 't-in' : 't-out') + (on ? '' : ' rev') + '" data-a="loan" data-id="' + h(l.id) + '">' + ico('loan', 'vi') + '<div class="m"><div class="t">' + h(l.name) + '</div><div class="d">' + h(nm('ppl', l.person)) + ' · ' + (gave ? 'you gave ' : 'you took ') + money(l.amount) + '</div>' +
       (l.due || !on ? '<div class="x">' + (on ? '' : '<span class="tag">' + h(s.status) + '</span>') + (l.due ? '<span class="tag ' + (late ? 'rd' : 'o') + '">' + (late ? 'was due ' : 'due ') + niceDate(l.due) + '</span>' : '') + '</div>' : '') + '</div>' +
       '<div class="a"><span class="' + (gave ? 'pos' : 'neg') + '">' + money(left) + '</span><small class="dt">left</small><small class="dt">' + shortDate(l.date) + ' ' + String(l.date || '').slice(0, 4) + '</small></div></button>'; }).join('') + '</div></div>';
   return x;
@@ -298,7 +332,8 @@ const pav = p => '<div class="av" style="background:' + h(p.color || '#059669') 
 // one person with where the balance stands, in two parts like an entry. x: {p, recv, pay, net} — net above zero means they owe you
 export const partyRow = x => '<button class="row tx' + (x.net > 0 ? ' t-in' : x.net < 0 ? ' t-out' : '') + '" data-a="party" data-id="' + h(x.p.id) + '">' + pav(x.p) + '<div class="m"><div class="t">' + h(x.p.name) + '</div><div class="d">' + psub(x.p) + '</div>' + (x.recv > 0 && x.pay > 0 ? '<div class="x"><span class="tag g">owes you ' + money(x.recv) + '</span><span class="tag rd">you owe ' + money(x.pay) + '</span></div>' : '') + '</div>' +
   '<div class="a"><span class="' + (x.net > 0 ? 'pos' : x.net < 0 ? 'neg' : 'mut') + '">' + money(Math.abs(x.net)) + '</span><small class="dt">' + (x.net > 0 ? 'owes you' : x.net < 0 ? 'you owe' : 'settled') + '</small></div></button>';
-export const partyBal = D => list('ppl').map(p => { const d = D.ppl[p.id] || { recv: 0, pay: 0 }; return { p, recv: Math.max(0, d.recv), pay: Math.max(0, d.pay), net: r2(d.recv - d.pay) }; });
+// (ledger.owed: a loan stays apart from the dues — a payment beyond the dues shows as a credit of its own, not as a smaller loan)
+export const partyBal = D => list('ppl').map(p => { const o = owed(D.ppl[p.id]); return { p, recv: o.recv, pay: o.pay, net: o.net }; });
 // an account as a card in two parts: the name on a light tint of its own colour, the amount at the right; the ৳ value of a foreign balance is the note under it
 export const accCard = (a, bal, B) => { const c = a.cur || 'BDT';
   return '<div class="kw"><button class="card tap ac' + (a.st === 'Inactive' ? ' rev' : '') + '" data-a="acc" data-id="' + h(a.id) + '" style="--c:' + accColor(a) + '"><span class="an">' + accIco(a) + '<span><b>' + h(a.name) + '</b><small>' + h(ACC_KIND[a.type] || a.type) + (a.st === 'Inactive' ? ' · hidden' : '') + '</small></span></span>' +
@@ -327,18 +362,27 @@ acts.party = el => {
   const id = el.dataset.id;
   sheet(nm('ppl', id), '', { render: () => {
     const B = S.B, D = getD(), p = get('ppl', id); if (!p) return '<div class="empty">Deleted</div>';
-    const s = standing(B, D, id), RECV = { add_receivable: 1, loan_given: 1, receive_payment: -1, loan_repay_received: -1 }, PAYB = { add_payable: 1, loan_received: 1, make_payment: -1, loan_repay_paid: -1 };
-    let rr = 0, rp = 0; const rows = D.live.filter(t => t.person === id).sort(byDateAsc).map(t => { const a = Math.abs(num(t.amt)); let dr = (RECV[t.type] || 0) * a, dp = (PAYB[t.type] || 0) * a;
-      if (t.type === 'credit_purchase') dp = a - num(t.paid); if (t.type === 'settlement') { dr = -num(t.net); dp = -num(t.net); } rr += dr; rp += dp; return { t, dr, dp, net: r2(rr - rp) }; }).reverse();
+    const s = standing(B, D, id), MOVE = { add_receivable: ['recv', 1], loan_given: ['recv', 1], receive_payment: ['recv', -1], loan_repay_received: ['recv', -1], add_payable: ['pay', 1], loan_received: ['pay', 1], make_payment: ['pay', -1], loan_repay_paid: ['pay', -1] },
+      LOAN = { loan_given: ['lrecv', 1], loan_repay_received: ['lrecv', -1], loan_received: ['lpay', 1], loan_repay_paid: ['lpay', -1] };
+    // the statement: after each entry, what is owed each way by the same rule as everywhere else (ledger.owed) —
+    // dA / dL = how the entry moved what they owe you / what you owe them; over = the part of a payment beyond the dues
+    const c = { recv: 0, pay: 0, lrecv: 0, lpay: 0, stl: 0 }; let was = owed(c);
+    const rows = D.live.filter(t => t.person === id).sort(byDateAsc).map(t => { const a = Math.abs(num(t.amt)), m = MOVE[t.type], l = LOAN[t.type];
+      if (t.type === 'credit_purchase') c.pay += a - Math.min(num(t.paid), a); else if (m) c[m[0]] += m[1] * a; if (l) c[l[0]] += l[1] * a;
+      if (t.type === 'settlement') { c.recv -= num(t.net); c.pay -= num(t.net); c.stl += num(t.net); }
+      const o = owed(c), dA = r2(o.asset - was.asset), dL = r2(o.liab - was.liab), over = t.type === 'make_payment' ? r2(a + dL) : t.type === 'receive_payment' ? r2(a + dA) : 0; was = o;
+      return { t, dA, dL, over, net: o.net }; }).reverse();
     const q = h(id);
     return '<div class="two"><div class="k"><div class="l">Receivable (পাওনা)</div><div class="v pos">' + money(s.recv) + '</div></div><div class="k"><div class="l">Payable (দেনা)</div><div class="v neg">' + money(s.pay) + '</div></div></div>' +
       '<div class="note ' + (s.net >= 0 ? 'g' : 'r') + '" style="text-align:center"><div style="font-size:20px;font-weight:700">' + money(Math.abs(s.net)) + '</div>' + (s.net > 0 ? h(p.name) + ' owes you (আপনার পাওনা)' : s.net < 0 ? 'You owe ' + h(p.name) + ' (আপনার দেনা)' : 'Settled (মিটে গেছে)') + '</div>' +
       '<div class="bar noprint"><button class="btn p" data-a="addEntry" data-type="receive_payment" data-person="' + q + '">Receive (পেলাম)</button><button class="btn" data-a="addEntry" data-type="make_payment" data-person="' + q + '">Pay (দিলাম)</button><button class="btn" data-a="addEntry" data-type="add_receivable" data-person="' + q + '">Add due</button><button class="btn" data-a="addEntry" data-type="add_payable" data-person="' + q + '">I owe</button>' +
-      (s.recv > 0 && s.pay > 0 ? '<button class="btn" data-a="settle" data-id="' + q + '">Net settle</button>' : '') + '<button class="btn s" data-a="editPerson" data-id="' + q + '">Edit</button><button class="btn s d" data-a="delMaster" data-coll="ppl" data-id="' + q + '">Delete</button></div>' +
-      (s.loans.length ? '<div class="card">' + s.loans.map(l => kv((l.type === 'given' ? 'Loan you gave' : 'Loan you took') + ' — ' + h(l.name), money(l.left) + ' left')).join('') + '</div>' : '') +
-      '<div class="sec">হিসাবের খাতা — statement (' + rows.length + ')</div><div class="rows">' + (rows.map(x => { const ch = r2(x.dr - x.dp), icon = ICON[x.t.type] || ['book', 'n'];     // ch: how this entry moved the balance (+ they owe more / you owe less)
-        return '<button class="row tx' + (ch > 0 ? ' t-in' : ch < 0 ? ' t-out' : '') + '" data-a="tx" data-id="' + h(x.t.id) + '">' + ico(icon[0], icon[1]) + '<div class="m"><div class="t">' + h(x.t.desc || typeLabel(x.t.type)) + '</div><div class="d">' + h(typeLabel(x.t.type)) + (x.dr ? ' · receivable ' + (x.dr > 0 ? '+' : '') + money(x.dr) : '') + (x.dp ? ' · payable ' + (x.dp > 0 ? '+' : '') + money(x.dp) : '') + '</div>' +
-          '<div class="x"><span class="tag ' + (x.net > 0 ? 'g' : x.net < 0 ? 'rd' : '') + '">' + (x.net > 0 ? 'owes you ' + money(x.net) : x.net < 0 ? 'you owe ' + money(-x.net) : 'settled') + '</span></div></div>' +
+      (s.recvDue > 0 && s.payDue > 0 ? '<button class="btn" data-a="settle" data-id="' + q + '">Net settle</button>' : '') + '<button class="btn s" data-a="editPerson" data-id="' + q + '">Edit</button><button class="btn s d" data-a="delMaster" data-coll="ppl" data-id="' + q + '">Delete</button></div>' +
+      // open loans: each opens the loan, where its repayment is recorded (Receive / Pay above are payments — they do not lower a loan)
+      (s.loans.length ? '<div class="card"><div class="rows">' + s.loans.map(l => '<button class="row" data-a="loan" data-id="' + h(l.id) + '">' + ico('loan', 'vi') + '<div class="m"><div class="t">' + h(l.name) + '</div><div class="d">' + (l.type === 'given' ? 'Loan you gave' : 'Loan you took') + ' · tap to record a repayment</div></div><div class="a ' + (l.type === 'given' ? 'pos' : 'neg') + '">' + money(l.left) + '<small>left</small></div></button>').join('') + '</div>' +
+        '<div class="hint">A payment is not a loan: Receive / Pay never change a loan. Tap the loan to record its repayment.</div></div>' : '') +
+      '<div class="sec">হিসাবের খাতা — statement (' + rows.length + ')</div><div class="rows">' + (rows.map(x => { const ch = r2(x.dA - x.dL), icon = ICON[x.t.type] || ['book', 'n'];     // ch: how this entry moved the balance (+ they owe more / you owe less)
+        return '<button class="row tx' + (ch > 0 ? ' t-in' : ch < 0 ? ' t-out' : '') + '" data-a="tx" data-id="' + h(x.t.id) + '">' + ico(icon[0], icon[1]) + '<div class="m"><div class="t">' + h(x.t.desc || typeLabel(x.t.type)) + '</div><div class="d">' + h(typeLabel(x.t.type)) + (x.dA ? ' · receivable ' + (x.dA > 0 ? '+' : '') + money(x.dA) : '') + (x.dL ? ' · payable ' + (x.dL > 0 ? '+' : '') + money(x.dL) : '') + '</div>' +
+          '<div class="x">' + (x.over > 0.004 ? '<span class="tag o">' + money(x.over) + (x.over < Math.abs(num(x.t.amt)) - 0.004 ? ' beyond the dues' : ' not from dues') + ' · a payment, not a loan</span>' : '') + '<span class="tag ' + (x.net > 0 ? 'g' : x.net < 0 ? 'rd' : '') + '">' + (x.net > 0 ? 'owes you ' + money(x.net) : x.net < 0 ? 'you owe ' + money(-x.net) : 'settled') + '</span></div></div>' +
           '<div class="a"><span class="' + (ch > 0 ? 'pos' : ch < 0 ? 'neg' : 'mut') + '">' + (ch ? (ch > 0 ? '+' : '−') + money(Math.abs(ch)) : money(Math.abs(num(x.t.amt)))) + '</span><small class="dt">' + shortDate(x.t.date) + ' ' + x.t.date.slice(0, 4) + '</small></div></button>'; }).join('') || '<div class="empty">No entries with ' + h(p.name) + '</div>') + '</div>';
   } });
 };

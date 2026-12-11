@@ -21,8 +21,9 @@ export const IN_TYPES = ['income', 'receive_payment', 'profit_received', 'capita
 export const SIGNED_TYPES = ['adjustment', 'opening_balance'];
 export const BASIC_TYPES = ['income', 'expense', 'credit_purchase', 'add_receivable', 'add_payable', 'receive_payment', 'make_payment',
   'advance_payment', 'pay_bill', 'new_investment', 'profit_received', 'capital_withdrawal', 'adjustment', 'opening_balance'];
-export const NON_EDITABLE = ['transfer', 'settlement', 'new_deposit', 'new_fdr', 'deposit_withdrawal', 'fdr_interest',
-  'loan_given', 'loan_received', 'loan_repay_received', 'loan_repay_paid'];
+// an entry that opens a record of its own (the loan, the deposit, the FDR), and the entries that belong to one
+export const OWNER = { loan_given: 'loan', loan_received: 'loan', new_deposit: 'dep', new_fdr: 'fdr' };
+export const LINKED_TYPES = ['deposit_withdrawal', 'fdr_interest', 'loan_repay_received', 'loan_repay_paid'];
 export const COST_TYPES = ['expense', 'credit_purchase', 'make_payment', 'pay_bill', 'advance_payment'];
 export const TYPE_LABEL = {
   income: 'Income', expense: 'Expense', credit_purchase: 'Bought on credit (বাকি)', transfer: 'Transfer',
@@ -37,6 +38,8 @@ const PERSON_MAP = {
   add_receivable: ['recv', 1], loan_given: ['recv', 1], add_payable: ['pay', 1], loan_received: ['pay', 1],
   receive_payment: ['recv', -1], loan_repay_received: ['recv', -1], make_payment: ['pay', -1], loan_repay_paid: ['pay', -1]
 };
+// the part of those totals that is a loan — only a loan and its own repayments move it
+const LOAN_MAP = { loan_given: ['lrecv', 1], loan_repay_received: ['lrecv', -1], loan_received: ['lpay', 1], loan_repay_paid: ['lpay', -1] };
 
 export const isLive = t => !!t && !t.d && t.st !== 'R' && t.st !== 'X';
 export const currencies = B => (B.set.currencies && Array.isArray(B.set.currencies.v) ? B.set.currencies.v : []);
@@ -68,7 +71,7 @@ export function derive(B) {
   const D = { acc: {}, ppl: {}, prj: {}, inv: {}, loan: {}, dep: {}, fdr: {}, byLink: {}, live: [], feeKind: {}, parentOf: {} };
   const each = (c, f) => { const o = B[c]; for (const k in o) if (!o[k].d) f(o[k]); };
   each('acc', a => { D.acc[a.id] = 0; });
-  each('ppl', p => { D.ppl[p.id] = { recv: 0, pay: 0 }; });
+  each('ppl', p => { D.ppl[p.id] = { recv: 0, pay: 0, lrecv: 0, lpay: 0, stl: 0 }; });
   each('prj', p => { D.prj[p.id] = { inc: 0, incUsd: 0, exp: 0 }; });
   each('inv', v => { D.inv[v.id] = { cap: 0, profit: 0 }; });
   each('loan', l => { D.loan[l.id] = { paid: 0, status: l.st || 'Active' }; });
@@ -86,7 +89,8 @@ export function derive(B) {
       const due = abs - Math.min(num(t.paid), abs);
       if (due > 0 && t.person) bump(D.ppl, t.person, 'pay', due);
     } else if (t.person && PERSON_MAP[type]) bump(D.ppl, t.person, PERSON_MAP[type][0], PERSON_MAP[type][1] * abs);
-    if (type === 'settlement' && t.person && num(t.net) > 0) { bump(D.ppl, t.person, 'recv', -num(t.net)); bump(D.ppl, t.person, 'pay', -num(t.net)); }
+    if (t.person && LOAN_MAP[type]) bump(D.ppl, t.person, LOAN_MAP[type][0], LOAN_MAP[type][1] * abs);
+    if (type === 'settlement' && t.person && num(t.net) > 0) { bump(D.ppl, t.person, 'recv', -num(t.net)); bump(D.ppl, t.person, 'pay', -num(t.net)); bump(D.ppl, t.person, 'stl', num(t.net)); }
     if (t.prj && amt !== 0 && type !== 'transfer') {
       if (amt > 0) { bump(D.prj, t.prj, 'inc', amt); if (t.fx && t.fx.c === 'USD') bump(D.prj, t.prj, 'incUsd', t.fx.a); }
       else bump(D.prj, t.prj, 'exp', abs);
@@ -184,7 +188,7 @@ export function balances(B, D) {
   }
   r.liquid = r.cash + r.bankMfs + r.walletBdt + r.otherBdt;
   for (const id in D.inv) { const v = B.inv[id]; if (v.st === 'Closed') continue; r.inv += D.inv[id].cap + num(v.gain); r.prof += D.inv[id].profit; }
-  for (const id in D.ppl) { r.rec += Math.max(0, D.ppl[id].recv); r.pay += Math.max(0, D.ppl[id].pay); }
+  for (const id in D.ppl) { const o = owed(D.ppl[id]); r.rec += o.asset; r.pay += o.liab; }
   for (const id in D.dep) if (D.dep[id].status === 'Active') r.dep += D.dep[id].principal;
   for (const id in D.fdr) if (D.fdr[id].status === 'Active') r.fdr += D.fdr[id].principal;
   r.netWorth = r.liquid + r.foreignBdt + r.cc + r.inv + r.rec - r.pay + r.dep + r.fdr;
@@ -192,11 +196,29 @@ export function balances(B, D) {
   return r;
 }
 
-// Where you stand with one person: dues both ways and their open loans.
+// What is owed each way with one person, from the totals in D.ppl (recv and pay hold dues and loans together).
+// A PAYMENT IS NOT A LOAN — neither a repayment of one, nor a new one.
+//   · Receive Payment / Make Payment are taken off the dues. A loan is lowered only by its own Loan Repayment entries.
+//   · What is paid beyond the dues is simply a payment (Make Payment: an expense). It does not lower a loan, and it
+//     does not turn into money the other side owes back: paying someone ৳500 for work does not make them owe you ৳500.
+//     (overPaid / overRecv say how much went beyond the dues, for the note on the person's page; no balance uses them.)
+//   · A net settlement sets dues against dues. (One made by an older version may have gone further; that part is
+//     taken off the loans, as it was then, so no balance changes.)
+// asset / liab = what is owed to you / by you: dues still open + loans still open. recv / pay are the same two
+// figures under the names the pages use; net = recv − pay. The Dashboard, the balance sheet, Debts & Credits and
+// the person's own page all show these, so they always agree.
+export function owed(p) {
+  p = p || {}; const S = num(p.stl);
+  const side = (tot, loan) => { loan = num(loan); const d = num(tot) + S - loan, a = Math.max(0, d); return { due: r2(Math.max(0, a - S)), loan: r2(Math.max(0, Math.max(0, loan) - Math.max(0, S - a))), over: r2(Math.max(0, -d)) }; };
+  const r = side(p.recv, p.lrecv), y = side(p.pay, p.lpay), asset = r2(r.due + r.loan), liab = r2(y.due + y.loan);
+  return { recvDue: r.due, recvLoan: r.loan, overRecv: r.over, payDue: y.due, payLoan: y.loan, overPaid: y.over, asset, liab,
+    recv: asset, pay: liab, net: r2(asset - liab) };
+}
+// Where you stand with one person: what is owed both ways and their open loans.
 export function standing(B, D, personId) {
-  const p = D.ppl[personId] || { recv: 0, pay: 0 }, loans = [];
+  const o = owed(D.ppl[personId]), loans = [];
   for (const id in B.loan) { const l = B.loan[id]; if (l.d || l.person !== personId || !D.loan[id] || D.loan[id].status !== 'Active') continue; loans.push({ id, name: l.name, type: l.type, left: r2(num(l.amount) - D.loan[id].paid) }); }
-  return { recv: p.recv, pay: p.pay, net: r2(p.recv - p.pay), loans };
+  return Object.assign(o, { loans });
 }
 
 // ---------------------------------------------------------------- project profit: one calculation for Projects and Tax
@@ -269,9 +291,11 @@ export function projectProfits(B, D, from, to) {
   return Object.keys(P).map(k => ({ id: k, name: P[k].name, inc: r2(P[k].inc), cost: r2(P[k].cost), chg: r2(P[k].chg), profit: r2(P[k].inc - P[k].cost - P[k].chg) })).sort((x, y) => y.profit - x.profit);
 }
 // Payments count as expenses too: Pay Bill, Advance Payment and Make Payment (not those entered for a project).
-// A Make Payment is matched, oldest due first, against what was owed to that person, so nothing is counted twice:
-//   · the part that pays off a purchase on credit (বাকি) — that purchase is already an expense, in full, on its own date
-//   · the part that pays back a loan — borrowed money given back is not an expense
+// A Make Payment is matched, oldest due first, against the DUES owed to that person, so nothing is counted twice:
+//   · the part that pays off a purchase on credit (বাকি) is not a second expense — that purchase is already an
+//     expense, in full, on its own date.
+// A payment is never read as a loan repayment: money borrowed is given back with a Loan Repayment entry (which is
+// not an expense, and is what lowers the loan). A Make Payment to someone who lent you money is a payment like any other.
 // Returned for every such entry:  full = what counts as expense (with বাকি purchases counted in full)
 //                                 cash = what counts when only PAID expenses are shown (বাকি purchases counted for the part paid,
 //                                        so the payment that clears the বাকি later counts here)
@@ -279,19 +303,31 @@ export const PAY_EXPENSE_TYPES = ['pay_bill', 'advance_payment', 'make_payment']
 export function payExpense(B, D) {
   if (D._pex) return D._pex;
   const out = {}, lots = {}, q = t => { const k = D.prjOf(t) + '|' + t.person; return lots[k] || (lots[k] = []); };
-  const take = (L, want, kind) => { const got = { cp: 0, ap: 0, loan: 0 }; for (const l of L) { if (want <= 0.004) break; if (l.left <= 0 || (kind && l.k !== kind)) continue; const m = Math.min(l.left, want); l.left = r2(l.left - m); want = r2(want - m); got[l.k] = r2(got[l.k] + m); } return { got, rest: Math.max(0, want) }; };
+  const take = (L, want) => { const got = { cp: 0, ap: 0 }; for (const l of L) { if (want <= 0.004) break; if (l.left <= 0) continue; const m = Math.min(l.left, want); l.left = r2(l.left - m); want = r2(want - m); got[l.k] = r2(got[l.k] + m); } return got; };
   D.live.slice().sort(byDateAsc).forEach(t => {
     const a = Math.abs(D.bdt(t));
     if (t.type === 'pay_bill' || t.type === 'advance_payment') { out[t.id] = { full: r2(a), cash: r2(a) }; return; }
     if (!t.person) return;
     if (t.type === 'credit_purchase') { const due = r2(Math.abs(num(t.amt)) - Math.min(num(t.paid), Math.abs(num(t.amt)))); if (due > 0) q(t).push({ k: 'cp', left: due }); }
     else if (t.type === 'add_payable') q(t).push({ k: 'ap', left: r2(a) });
-    else if (t.type === 'loan_received') q(t).push({ k: 'loan', left: r2(a) });
-    else if (t.type === 'loan_repay_paid') { const x = take(q(t), a, 'loan'); if (x.rest > 0) take(q(t), x.rest); }
     else if (t.type === 'settlement' && num(t.net) > 0) take(q(t), num(t.net));
-    else if (t.type === 'make_payment') { const x = take(q(t), a).got; out[t.id] = { full: r2(a - x.cp - x.loan), cash: r2(a - x.loan) }; }
+    else if (t.type === 'make_payment') { const x = take(q(t), a); out[t.id] = { full: r2(a - x.cp), cash: r2(a) }; }
   });
   return (D._pex = out);
+}
+// Open dues with one person, by project ('' = no project) — { pay: {project: open}, rec: {project: open} }.
+// The rules above (and projectEvents) match a payment only with dues of the SAME project: a Make Payment entered for
+// another project, or for none, does not clear them and is counted as a cost of its own. So when a payment is allocated
+// (the Allocate box of the entry form), each due is offered with its project and its part is saved for that project.
+export function duesByProject(B, D, personId) {
+  const pay = {}, rec = {}, add = (o, k, v) => { o[k] = r2(Math.max(0, (o[k] || 0) + v)); };
+  D.live.slice().sort(byDateAsc).forEach(t => {
+    if (t.person !== personId) return; const k = D.prjOf(t), a = Math.abs(num(t.amt));
+    if (t.type === 'credit_purchase') add(pay, k, a - Math.min(num(t.paid), a)); else if (t.type === 'add_payable') add(pay, k, a); else if (t.type === 'make_payment') add(pay, k, -a);
+    else if (t.type === 'add_receivable') add(rec, k, a); else if (t.type === 'receive_payment') add(rec, k, -a);
+    else if (t.type === 'settlement' && num(t.net) > 0) { add(pay, '', -num(t.net)); add(rec, '', -num(t.net)); }
+  });
+  return { pay, rec };
 }
 // opts.credit === false  → leave out what was bought on credit (বাকি) and not paid yet
 // opts.card   === false  → leave out what was bought with a credit card
@@ -322,7 +358,7 @@ export function incomeRows(B, D, from, to) {
   return { rows, charges, projects: projectProfits(B, D, from, to) };
 }
 // inc = income that is not for a project, after its charges, + the net profit of every project · exp = expenses that are not for a project
-//       + payments that are expenses (payExp)
+//       + payments that are expenses (payExp) · rec / pay = payments received and made (loan repayments are not payments)
 // all = the plain totals with project entries counted as ordinary income and expense, and no payments (how v3 showed them)
 export function periodSummary(B, D, from, to) {
   let inc = 0, exp = 0, rec = 0, pay = 0, chg = 0, payExp = 0; const all = { inc: 0, exp: 0, chg: 0 }, PX = payExpense(B, D);
@@ -334,8 +370,8 @@ export function periodSummary(B, D, from, to) {
       if (D.isIncomeCharge(t)) { all.inc -= Math.abs(a); all.chg += Math.abs(a); if (mine) { inc -= Math.abs(a); chg += Math.abs(a); } }
       else { all.exp += Math.abs(a); if (mine) exp += Math.abs(a); }
     }
-    else if (t.type === 'receive_payment' || t.type === 'loan_repay_received') rec += Math.abs(a);
-    else if (t.type === 'make_payment' || t.type === 'loan_repay_paid' || t.type === 'pay_bill') pay += Math.abs(a);
+    else if (t.type === 'receive_payment') rec += Math.abs(a);                      // Received / Paid = payments only, the same
+    else if (t.type === 'make_payment' || t.type === 'pay_bill') pay += Math.abs(a);  // figures as the Payments page (loan repayments are not payments)
     if (mine && PX[t.id]) payExp += PX[t.id].full;          // payments that are expenses (see payExpense)
   });
   exp += payExp;

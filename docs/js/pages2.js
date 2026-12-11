@@ -2,7 +2,7 @@
 import { S, get, list, getD, setting } from './store.js';
 import * as A from './actions.js';
 import { pages, acts, inputs, h, sheet, ask, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, softNext, $, choose, ico, hue, bcard } from './ui.js';
-import { balances, periodSummary, incomeRows, expenseRows, projectTotals, unassignedCosts, taxNet, accCur, symOf, rateOf, currencies, typeLabel, isLive, INCOME_TYPES, EXPENSE_TYPES, NO_CASH, INV_TYPES, srcLabel } from './ledger.js';
+import { balances, periodSummary, incomeRows, expenseRows, projectTotals, unassignedCosts, taxNet, accCur, symOf, rateOf, currencies, typeLabel, isLive, INCOME_TYPES, EXPENSE_TYPES, NO_CASH, INV_TYPES, srcLabel, owed } from './ledger.js';
 import { EMI_MONTHS, installment, firstBill, cardOverview } from './cards.js';
 import { curFYStart, fyLabel } from './tax.js';
 import { HEADS, taxCalc, taxReport, taxReportHtml, taxReportFile, REPORT_CSS } from './taxreport.js';
@@ -156,7 +156,7 @@ function reportHtml(id) {
     return '<div class="total" style="margin:0 0 14px"><div class="l">' + (id === 'nw' ? 'Net worth' : 'Net equity') + ' · as of today</div><div class="v">' + money(assets - liab) + '</div><div class="l">Assets ' + money(assets) + ' − Liabilities ' + money(liab) + '</div></div>' +
       card('Assets', share('Cash, bank & mobile (' + MAIN.sym.trim() + ')', b.liquid, assets, '#059669') + share('Foreign wallets (≈' + MAIN.sym.trim() + ')', b.foreignBdt, assets, '#0891B2') + share('Investments (valuation)', b.inv, assets, '#7C3AED') + share('Deposits', b.dep, assets, '#2563EB') + share('FDR', b.fdr, assets, '#4F46E5') + share('Receivables', b.rec, assets, '#D97706') + (assets ? '' : '<div class="empty">None</div>') + kv('Total assets', money(assets), 'tot'), '<span class="pos">' + money(assets) + '</span>') +
       card('Liabilities', share('Payables', b.pay, liab, '#DC2626') + share('Credit cards', Math.max(0, -b.cc), liab, '#BE185D') + (liab ? '' : '<div class="empty">No liabilities</div>') + kv('Total liabilities', money(liab), 'tot'), '<span class="neg">' + money(liab) + '</span>'); }
-  if (id === 'rec' || id === 'pay') { const f = id === 'rec' ? 'recv' : 'pay', rows = list('ppl').map(p => [p, D.ppl[p.id][f]]).filter(x => x[1] > 0).sort((a, c) => c[1] - a[1]), tot = rows.reduce((a, x) => a + x[1], 0);
+  if (id === 'rec' || id === 'pay') { const f = id === 'rec' ? 'asset' : 'liab', rows = list('ppl').map(p => [p, owed(D.ppl[p.id])[f]]).filter(x => x[1] > 0).sort((a, c) => c[1] - a[1]), tot = rows.reduce((a, x) => a + x[1], 0);
     return two([id === 'rec' ? 'Total owed to you (পাওনা)' : 'Total you owe (দেনা)', money(tot), id === 'rec' ? 'pos' : 'neg'], [id === 'rec' ? 'People who owe you' : 'People you owe', rows.length]) +
       '<div class="rows">' + (rows.map(x => partyRow({ p: x[0], recv: id === 'rec' ? x[1] : 0, pay: id === 'rec' ? 0 : x[1], net: id === 'rec' ? x[1] : -x[1] })).join('') || '<div class="empty">None</div>') + '</div>'; }
   if (id === 'invr') { let tc = 0, tv = 0, tp = 0, rows = ''; list('inv').forEach(v => { const d = D.inv[v.id]; tc += d.cap; tv += d.cap + num(v.gain); tp += d.profit; rows += kv(h(v.name), money(d.cap) + ' → ' + money(d.cap + num(v.gain))); });
