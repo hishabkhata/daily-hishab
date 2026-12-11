@@ -94,6 +94,48 @@ function linkOpts(t, own) {
   if (out.length === 1) out[0][1] = 'None available';
   return out;
 }
+// ---- SET-OFF: what they owe you is reduced by what you owe them — no money moves (A.setOff).
+// One side of what is owed with a person, as lines: the dues first (by project), then the open loans, the oldest first.
+const SO_N = 6;
+function oweLines(pid, mine) {
+  const B = S.B, D = getD(), st = standing(B, D, pid), tot = mine ? st.payDue : st.recvDue, m = duesByProject(B, D, pid)[mine ? 'pay' : 'rec'], word = mine ? 'Dues I owe' : 'Dues owed to me';
+  let dues = tot > 0 ? Object.keys(m).filter(k => m[k] > 0.004).map(k => ({ prj: k, open: Math.min(m[k], tot), label: word + (k ? ' · ' + ((get('prj', k) || {}).name || 'project') + ' (project)' : '') })).sort((a, b) => (a.prj ? 1 : 0) - (b.prj ? 1 : 0) || a.label.localeCompare(b.label)) : [];
+  if (tot > 0 && !dues.length) dues = [{ prj: '', open: tot, label: word }];
+  const loans = st.loans.filter(l => l.type === (mine ? 'received' : 'given')).map(l => ({ loan: l.id, open: l.left, date: (get('loan', l.id) || {}).date || '', label: (mine ? 'Loan I took' : 'Loan I gave') + ' — ' + l.name })).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return dues.concat(loans).slice(0, SO_N);
+}
+// The form: the amount (at first the most that can be set off), then, for each side, how much is taken from which due or
+// loan — filled in oldest first (dues, then loans), and the user can change it. Both sides must add up to the amount.
+export function setoffForm(pid, done) {
+  const p = get('ppl', pid); if (!p) return; const name = h(p.name);
+  let memo = null; const L = () => { const D = getD(); if (!memo || memo.D !== D) { const st = standing(S.B, D, pid); memo = { D, st, R: oweLines(pid, false), P: oweLines(pid, true), max: r2(Math.min(st.recv, st.pay)) }; } return memo; };
+  if (!(L().max > 0)) { toast('Nothing to set off: it needs something owed both ways.', true); return; }
+  const RK = [], PK = []; for (let i = 0; i < SO_N; i++) { RK.push('r' + i); PK.push('p' + i); }
+  const v = { date: today(), amount: L().max, note: '' }; RK.concat(PK).forEach(k => { v[k] = ''; });
+  const used = (keys, rows) => r2(rows.reduce((a, x, i) => a + num(v[keys[i]]), 0)); let touched = false;
+  const fill = F => { [[RK, L().R], [PK, L().P]].forEach(([keys, rows]) => { let left = Math.min(Math.abs(num(v.amount)), L().max); keys.forEach((k, i) => { const m = rows[i] ? Math.min(rows[i].open, left) : 0; left = r2(left - m); F.set(k, m || ''); }); }); touched = false; };
+  const line = (keys, rows) => keys.map((k, i) => ({ k, type: 'num', ph: '0', show: () => !!rows()[i], label: () => { const x = rows()[i]; return x ? x.label + ' — ' + money(x.open) + (x.loan ? ' left' : ' open') : ''; } }));
+  const F = form({ title: 'Set off with ' + p.name, submit: 'Set off', values: v,
+    fields: [{ k: 'info', type: 'html', html: () => '<div class="note i">' + name + ' owes you <b>' + money(L().st.recv) + '</b> · you owe <b>' + money(L().st.pay) + '</b>.<br>A set-off moves no money: both go down by the same amount.</div>' },
+      { k: 'amount', label: 'Amount to set off (' + MAIN.sym.trim() + ')', type: 'num', half: true, req: true, hint: () => 'At most ' + money(L().max) }, { k: 'date', label: 'Date', type: 'date', half: true, req: true },
+      { k: 'hr', type: 'html', html: () => '<div class="sec" style="margin:4px 0 0">Taken from what ' + name + ' owes you</div>' }].concat(line(RK, () => L().R), [
+      { k: 'hp', type: 'html', html: () => '<div class="sec" style="margin:4px 0 0">Taken off what you owe ' + name + '</div>' }], line(PK, () => L().P), [
+      { k: 'sum', type: 'html', html: () => { const a = Math.abs(num(v.amount)), dr = r2(a - used(RK, L().R)), dp = r2(a - used(PK, L().P)), bad = x => Math.abs(x) > 0.004, say = x => (x > 0 ? money(x) + ' more to place' : money(-x) + ' too much');
+        return bad(dr) || bad(dp) ? '<div class="note">' + [bad(dr) ? 'What ' + name + ' owes you: ' + say(dr) : '', bad(dp) ? 'What you owe: ' + say(dp) : ''].filter(Boolean).join('<br>') + '. Both sides must add up to ' + money(a) + '.</div>'
+          : a > 0 ? '<div class="note g">After this: ' + name + ' owes you <b>' + money(L().st.recv - a) + '</b> · you owe <b>' + money(L().st.pay - a) + '</b></div>' : ''; } },
+      { k: 'note', label: 'Notes (optional)' }]),
+    onChange: (vv, FF, k) => { if (/^[rp]\d$/.test(k)) touched = true; if (k === 'amount' && !touched) fill(FF); },
+    onSubmit: (vv, FF) => { const rows = (keys, list) => list.map((x, i) => ({ prj: x.prj, loan: x.loan, amount: num(v[keys[i]]) }));
+      const r = A.setOff(pid, { date: v.date, amount: v.amount, recv: rows(RK, L().R), pay: rows(PK, L().P), note: v.note }); if (r.error) return r.error;
+      FF.close(); toast('Set off ' + money(r.amount) + ' ✓ — no money moved'); if (done) done(); } });
+  fill(F); F.refresh();
+}
+function setoffEdit(t) {
+  form({ title: 'Edit Set-off', submit: 'Save Edit', focus: 'reason', values: { reason: '', date: t.date, note: t.note || '' },
+    fields: [{ k: 'reason', label: 'Reason for this edit', req: true, ph: 'e.g. wrong date' }, { k: 'date', label: 'Date', type: 'date', req: true }, { k: 'note', label: 'Notes (optional)' },
+      { k: 'i', type: 'html', html: () => '<div class="hint">The date and the note are changed on every part of the set-off. To change its amounts, reverse it (all its parts are reversed together) and make it again.</div>' }],
+    onSubmit: (v, F) => { const r = A.editEntry(t.id, { type: t.type, date: v.date, note: v.note, reason: v.reason }); if (r.error) return r.error; F.close(); toast('Edit saved ✓'); } });
+}
 // A net settlement moves no money: only how much was netted off, its date and its note can be changed.
 function settlementForm(t) {
   const o = owed(getD().ppl[t.person]), max = r2(Math.max(num(t.net), Math.min(o.recvDue, o.payDue) + num(t.net)));
@@ -109,9 +151,10 @@ export function openEntry(pre = {}) {
   if (edit && edit.kind === 'fee' && isLive(edit) && S.B.tx[edit.link]) edit = S.B.tx[edit.link];         // a service fee is a field of its entry
   if (edit && !isLive(edit)) { toast('A reversed entry can\'t be edited.', true); return; }
   if (edit && edit.kind) { toast('This entry comes from an EMI plan — change the plan instead.', true); return; }
+  if (edit && edit.so) { setoffEdit(edit); return; }
   if (edit && edit.type === 'settlement') { settlementForm(edit); return; }
   const B = S.B, v = { type: pre.type || 'expense', date: today(), credit: !!pre.credit, cur: 'BDT', amount: pre.amount || '', rate: '', acc: pre.acc || '', from: pre.from || '', to: pre.to || '', cat: '', sub: '', person: pre.person || '', prj: '', inv: pre.inv || '',
-    link: pre.link || '', paid: '', alloc: false, al_d0: '', al_d1: '', al_d2: '', al_d3: '', al_l0: '', al_l1: '', al_l2: '', al_l3: '', al_new: '', feeOn: false, feeType: 'amt', fee: '', feeCat: defaultFeeCat(), desc: pre.desc || '', ref: '', note: '', name: '', bank: '', srate: '', maturity: '', due: '', reason: '' };
+    link: pre.link || '', paid: '', alloc: false, al_d0: '', al_d1: '', al_d2: '', al_d3: '', al_l0: '', al_l1: '', al_l2: '', al_l3: '', al_new: '', al_kind: 'exp', al_cat: '', al_sub: '', al_lname: '', feeOn: false, feeType: 'amt', fee: '', feeCat: defaultFeeCat(), desc: pre.desc || '', ref: '', note: '', name: '', bank: '', srate: '', maturity: '', due: '', reason: '' };
   if (edit) {
     const own = OWNER[edit.type], rec = (own && get(own, edit.link)) || {}, feeRow = B.tx['F' + edit.id], abs = Math.abs(num(edit.amt));
     Object.assign(v, { type: edit.type === 'credit_purchase' ? 'expense' : edit.type, credit: edit.type === 'credit_purchase', date: edit.date, acc: edit.acc || '', cat: edit.cat || '', sub: edit.sub || '', person: edit.person || '', prj: edit.prj || '', inv: edit.inv || '',
@@ -159,6 +202,11 @@ export function openEntry(pre = {}) {
   const alDueSum = () => r2(alDues().reduce((a, x, i) => a + num(v[AD[i]]), 0));
   const alUsed = () => r2(alDueSum() + alLoans().reduce((a, l, i) => a + num(v[AL[i]]), 0)), alRest = () => r2(num(v.amount) - alUsed());
   let alTouched = false;
+  // THE REST — what is left after the dues and the loans — goes where the user says: a new expense (with a category of its
+  // own), an advance, or a new loan to that person. (For a payment received: a new income, a payment on account, a loan from them.)
+  const whoName = () => (get('ppl', v.person) || {}).name || '';
+  const restOpts = () => (paying() ? [['exp', 'Expense — new work or service'], ['adv', 'Advance payment'], ['loan', 'A loan to ' + whoName()]] : [['exp', 'Income — new sale or work'], ['adv', 'Payment on account (advance)'], ['loan', 'A loan from ' + whoName()]]);
+  const restCatType = () => (paying() ? 'expense' : 'income'), restHasCat = () => alOn() && (v.al_kind === 'exp' || (v.al_kind === 'adv' && paying()));
   // filled in at first: the dues (those of the project chosen in the Project box before the others); a loan only when the user types it
   const alFill = F => { let left = Math.min(Math.abs(num(v.amount)), alDue()); const rows = alDues(), order = rows.map((x, i) => i).sort((a, b) => (rows[b].k && rows[b].k === v.prj ? 1 : 0) - (rows[a].k && rows[a].k === v.prj ? 1 : 0)), val = {};
     order.forEach(i => { const m = Math.min(rows[i].open, left); val[i] = m; left = r2(left - m); });
@@ -166,6 +214,7 @@ export function openEntry(pre = {}) {
   let lastAcc = v.acc;
   form({
     title: edit ? 'Edit Entry' : 'Add Entry', submit: edit ? 'Save Edit' : 'Save', values: v, focus: edit ? 'reason' : 'amount',
+    acts: { setoff: (vv, F) => setoffForm(v.person, () => { if (alOn()) alFill(F); v.al_new = alOn() ? alRest() : ''; F.refresh(); }) },
     fields: [
       { k: 'reason', label: 'Reason for this edit', req: () => !!edit, show: () => !!edit, ph: 'e.g. wrong amount' },
       { k: 'type', label: 'Type', type: 'select', half: true, opts: TYPE_OPTS, hint: () => (edit && t() !== typeOf() ? 'Was: ' + h(typeLabel(edit.type)) + ' — it will be saved as this type.' : '') },
@@ -190,22 +239,26 @@ export function openEntry(pre = {}) {
       { k: 'srate', label: 'Rate % a year', type: 'num', half: true, show: () => ['new_deposit', 'new_fdr', 'loan_given', 'loan_received'].indexOf(t()) >= 0 },
       { k: 'maturity', label: 'Maturity date', type: 'date', half: true, show: () => t() === 'new_deposit' || t() === 'new_fdr' },
       { k: 'due', label: 'Due date', type: 'date', half: true, show: () => t() === 'loan_given' || t() === 'loan_received' },
-      { k: 'cat', label: 'Category', type: 'pick', half: true, show: hasCat, opts: () => catOpts(catType()), add: catAdd(catType) },
+      { k: 'cat', label: () => (alOn() ? 'Category of the dues payment' : 'Category'), type: 'pick', half: true, show: hasCat, opts: () => catOpts(catType()), add: catAdd(catType) },
       { k: 'sub', label: 'Sub-Category', type: 'pick', half: true, none: '— None —', show: hasCat, opts: () => subOpts(catType(), v.cat),
         add: { label: '+ Add Sub-Category', fn: (x, vv, done) => quickCat(catType(), v.cat || null, x, done) } },
       { k: 'inv', label: 'Investment', type: 'pick', show: shIn, req: shIn, opts: invOpts, add: { label: '+ Add investment', fn: (x, vv, done) => investmentForm(x, done) } },
       { k: 'person', type: 'pick', none: '— None —', show: hasPerson, opts: personOpts, add: { label: '+ Add person', fn: (x, vv, done) => personForm(x, done) },
         label: () => (shIn() ? 'Partner / Person (optional)' : 'Person / Organization' + (isBaki() || PERSON_REQ.indexOf(t()) >= 0 ? '' : ' (optional)')), req: () => isBaki() || PERSON_REQ.indexOf(t()) >= 0 },
-      { k: 'pinfo', type: 'html', show: () => !!v.person && hasPerson(), html: () => standingHtml(v.person) },
+      { k: 'pinfo', type: 'html', show: () => !!v.person && hasPerson(), html: () => { const s = alSt(); return standingHtml(v.person) + (s && s.recv > 0 && s.pay > 0 ? '<button type="button" class="btn s w" style="margin:-4px 0 10px;height:auto;min-height:34px;white-space:normal;padding:6px 10px" data-fa="setoff">Set off — reduce what ' + h(whoName()) + ' owes you by what you owe (no cash)</button>' : ''); } },
       { k: 'alloc', type: 'check', text: 'Allocate — choose what this payment is for', show: canAlloc,
-        hint: () => (alOn() ? 'Type how much goes where. What is left is ' + (paying() ? 'for new work or a service.' : 'new income.')
+        hint: () => (alOn() ? 'Type how much goes where. What is left is “the rest” — choose below where it goes.'
           : 'Not ticked: ' + (alDue() > 0 ? 'it is taken off the dues (' + money(alDue()) + '); anything more is a plain payment.' : 'it is a plain payment.') + (alLoans().length ? ' A loan is not repaid.' : '')) }]
       .concat(AD.map((k, i) => ({ k, type: 'num', ph: '0', show: () => alOn() && !!alDues()[i],
         label: () => { const x = alDues()[i]; if (!x) return ''; const many = alDues().length > 1 || !!x.k; return (paying() ? 'To the dues I owe' : 'To the dues owed to me') + (many ? ' · ' + (x.k ? x.name + ' (project)' : 'no project') : '') + ' — ' + money(x.open) + ' open'; } })))
       .concat(AL.map((k, i) => ({ k, type: 'num', ph: '0', label: () => { const l = alLoans()[i]; return l ? 'Loan repayment — ' + l.name + ' — ' + money(l.left) + ' left' : ''; }, show: () => alOn() && !!alLoans()[i] })), [
-      { k: 'al_new', type: 'num', ro: true, label: () => (paying() ? 'New work or service (Expense)' : 'New income') + ' — the rest', show: alOn,
+      { k: 'al_new', type: 'num', ro: true, label: 'The rest of the money', show: alOn,
         hint: () => (alRest() < 0 ? '<span class="neg">' + money(-alRest()) + ' more is allocated than the amount.</span>' : !num(v.amount) ? 'Enter the amount first.' : '') },
-      { k: 'prj', label: () => (alOn() ? 'Project of the new work (optional)' : 'Project (optional)'), type: 'pick', none: '— None —', show: () => hasPrj() && list('prj').length > 0, opts: prjOpts, add: { label: '+ Add project', fn: (x, vv, done) => projectForm(x, done) },
+      { k: 'al_kind', type: 'select', label: 'The rest goes to', show: alOn, opts: restOpts },
+      { k: 'al_cat', label: 'Category of the rest', type: 'pick', half: true, show: restHasCat, opts: () => catOpts(restCatType()), add: catAdd(restCatType) },
+      { k: 'al_sub', label: 'Sub-Category', type: 'pick', half: true, none: '— None —', show: restHasCat, opts: () => subOpts(restCatType(), v.al_cat), add: { label: '+ Add Sub-Category', fn: (x, vv, done) => quickCat(restCatType(), v.al_cat || null, x, done) } },
+      { k: 'al_lname', label: 'Loan name', show: () => alOn() && v.al_kind === 'loan', ph: 'e.g. Hand loan', hint: () => 'A new loan is opened for the rest. Left empty: “Loan ' + (paying() ? 'to ' : 'from ') + h(whoName()) + '”.' },
+      { k: 'prj', label: () => (alOn() ? 'Project of the rest (optional)' : 'Project (optional)'), type: 'pick', none: '— None —', show: () => hasPrj() && list('prj').length > 0 && !(alOn() && v.al_kind === 'loan'), opts: prjOpts, add: { label: '+ Add project', fn: (x, vv, done) => projectForm(x, done) },
         hint: () => (alOn() ? 'For “the rest” only. Each dues line above is saved for its own project.' : '') },
       { k: 'feeOn', type: 'check', text: 'Add a service fee', show: () => A.feeAllowed(t()) },
       { k: 'feeType', type: 'seg', half: true, label: 'Fee as', opts: [['amt', 'Amount'], ['pct', 'Percent %']], show: () => v.feeOn && A.feeAllowed(t()) },
@@ -230,14 +283,18 @@ export function openEntry(pre = {}) {
       if (k === 'sub' && v.sub) { const s = get('cat', v.sub); if (s && s.parent !== v.cat) F.set('cat', s.parent); }
       if (k === 'link' && v.link && t().indexOf('loan_repay') === 0) { const l = get('loan', v.link); if (l) v.person = l.person; }
       // Allocate: filled in when it is ticked, and again when the amount or the person changes — until the user types a split of their own
-      if (k.indexOf('al_') === 0) alTouched = true;
+      if (AD.indexOf(k) >= 0 || AL.indexOf(k) >= 0) alTouched = true;
+      if (k === 'alloc' && v.alloc && !v.al_cat && paying()) { v.al_cat = v.cat; v.al_sub = v.sub; }                      // the rest starts with the category already chosen
+      if (k === 'al_sub' && v.al_sub) { const s2 = get('cat', v.al_sub); if (s2 && s2.parent !== v.al_cat) F.set('al_cat', s2.parent); }
       if (alOn() && (k === 'alloc' || k === 'person' || k === 'type' || k === 'cur' || ((k === 'amount' || k === 'prj') && !alTouched))) alFill(F);
       v.al_new = alOn() ? alRest() : '';
     },
     onSubmit: (vv, F) => {
       if (v.feeOn && A.feeAllowed(t()) && v.feeType === 'pct' && !(num(v.fee) > 0 && num(v.fee) < 100)) return 'Enter the fee percent (more than 0, less than 100)';
       const type = t(), fee = feeAmt(), basic = !isTr() && !isSp();
-      if (basic) { const c = get('cat', v.cat), s = get('cat', v.sub); if (!noAcct() && list('prj').length && !v.prj && /project/i.test(((c && c.name) || '') + ' ' + ((s && s.name) || ''))) return 'Select which project this is for'; }
+      // a category named “Project…” needs its project. Allocated: that is asked of the rest (each due keeps its own project)
+      const pc = alOn() ? (restHasCat() && alRest() > 0.004 ? [v.al_cat, v.al_sub] : null) : [v.cat, v.sub];
+      if (basic && pc) { const c = get('cat', pc[0]), s = get('cat', pc[1]); if (!noAcct() && list('prj').length && !v.prj && /project/i.test(((c && c.name) || '') + ' ' + ((s && s.name) || ''))) return 'Select which project this is for'; }
       // only what this type shows is sent: a box that is hidden for the type (left over from another type) is not saved with it
       const d = { type: isBaki() ? 'credit_purchase' : type, date: v.date, amount: v.amount, cur: bdtOnly() ? 'BDT' : v.cur, rate: v.rate, acc: isTr() || noAcct() ? '' : v.acc, from: v.from, to: v.to,
         cat: hasCat() ? v.cat : '', sub: hasCat() ? v.sub : '', person: hasPerson() ? v.person : '', prj: hasPrj() ? v.prj : '', inv: shIn() ? v.inv : '', link: LINKED.indexOf(type) >= 0 ? v.link : '', paid: isBaki() ? v.paid : '',
@@ -251,7 +308,9 @@ export function openEntry(pre = {}) {
         if (rest < -0.005) return 'More is allocated than the amount (' + money(-rest) + ' too much)';
         const parts = dues.filter(x => x.a > 0).map(x => Object.assign({}, d, { amount: x.a, prj: x.x.k, fee: 0 }))          // each due is paid for its own project
           .concat(loans.filter(x => x.a > 0).map(x => ({ type: paying() ? 'loan_repay_paid' : 'loan_repay_received', link: x.l.id, amount: x.a, acc: v.acc, date: v.date, desc: v.desc, ref: v.ref, note: v.note, fee: 0 })),
-            [rest > 0.004 ? Object.assign({}, d, { type: paying() ? 'expense' : 'income', amount: rest, fee: 0 }) : null]).filter(Boolean);
+            [rest > 0.004 ? (v.al_kind === 'loan' ? { type: paying() ? 'loan_given' : 'loan_received', name: String(v.al_lname || '').trim() || 'Loan ' + (paying() ? 'to ' : 'from ') + whoName(), amount: rest, person: v.person, acc: v.acc, date: v.date, ref: v.ref, note: v.note, fee: 0 }
+              : v.al_kind === 'adv' ? (paying() ? Object.assign({}, d, { type: 'advance_payment', amount: rest, cat: v.al_cat, sub: v.al_sub, fee: 0 }) : Object.assign({}, d, { amount: rest, fee: 0 }))
+                : Object.assign({}, d, { type: paying() ? 'expense' : 'income', amount: rest, cat: v.al_cat, sub: v.al_sub, fee: 0 })) : null]).filter(Boolean);
         if (!parts.length) return 'Enter amount';
         parts[0].fee = fee; parts[0].feeCat = v.feeCat;      // the service fee of the whole payment goes with its first part
         const rs = A.saveParts(parts); if (fail(rs)) return rs.error;

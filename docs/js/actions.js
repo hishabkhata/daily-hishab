@@ -1,7 +1,7 @@
 // Daily Hishab — everything that changes the book. Each action checks its input, writes, and returns
 // {ok:true, …} or {error:'message for the user'}. Nothing here touches the screen or the network.
 import { S, get, list, put, patch, remove, batch, getD, setting, setSetting } from './store.js';
-import { BASIC_TYPES, IN_TYPES, SIGNED_TYPES, NO_CASH, INV_TYPES, OWNER, LINKED_TYPES, isLive, accCur, rateOf, typeLabel, refCount, findByName, currencies, owed } from './ledger.js';
+import { BASIC_TYPES, IN_TYPES, SIGNED_TYPES, NO_CASH, INV_TYPES, OWNER, LINKED_TYPES, isLive, accCur, rateOf, typeLabel, refCount, findByName, currencies, owed, duesByProject } from './ledger.js';
 import * as cards from './cards.js';
 import { num, r2, str, lc, uid, today, isDate, MAIN } from './util.js';
 
@@ -62,7 +62,9 @@ function buildBasic(d) {
   const B = S.B, type = str(d.type);
   if (BASIC_TYPES.indexOf(type) < 0) return err('Unsupported type: ' + type);
   if (!isDate(d.date)) return err('Invalid date');
-  let acct = str(d.acc); const person = str(d.person), prj = str(d.prj), inv = str(d.inv), cur = str(d.cur).toUpperCase() || 'BDT';
+  // noCash: a Receive / Make Payment that is part of a set-off — the due goes down, no account is touched (see setOff)
+  const noCash = !!d.noCash && (type === 'receive_payment' || type === 'make_payment');
+  let acct = noCash ? '' : str(d.acc); const person = str(d.person), prj = str(d.prj), inv = str(d.inv), cur = noCash ? 'BDT' : str(d.cur).toUpperCase() || 'BDT';
   if (acct && !get('acc', acct)) return err('Account not found');
   if (person && !get('ppl', person)) return err('Person not found');
   if (prj && !get('prj', prj)) return err('Project not found');
@@ -91,7 +93,7 @@ function buildBasic(d) {
     if (paid > 0 && !acct) return err('Select the account you paid from');
     if (paid === 0) acct = '';
     amount = -bdt;
-  } else if (!acct && ['income', 'expense', 'receive_payment', 'make_payment', 'advance_payment', 'pay_bill', 'profit_received', 'capital_withdrawal', 'opening_balance', 'adjustment'].indexOf(type) >= 0) return err('Select an account');
+  } else if (!acct && !noCash && ['income', 'expense', 'receive_payment', 'make_payment', 'advance_payment', 'pay_bill', 'profit_received', 'capital_withdrawal', 'opening_balance', 'adjustment'].indexOf(type) >= 0) return err('Select an account');
   let cat = str(d.cat), sub = str(d.sub);
   if (INV_TYPES.indexOf(type) >= 0) { cat = ''; sub = ''; }
   if (cat && !get('cat', cat)) return err('Category not found');
@@ -101,7 +103,7 @@ function buildBasic(d) {
   if (fee > 0 && fx && fx.c !== 'BDT' && !d.feeIsBdt) { feeFx = { c: fx.c, a: fee, r: rate }; fee = r2(fee * rate); }
   const t = { date: d.date, desc: str(d.desc) || typeLabel(type), type, cat, sub, acc: acct, amt: amount, person, prj, inv,
     note: str(d.note), ref: str(d.ref), fee: r2(fee), feeCat: fee > 0 ? feeCatId(d.feeCat) : '' };
-  if (fx) t.fx = fx; if (paid !== undefined) t.paid = paid;
+  if (fx) t.fx = fx; if (paid !== undefined) t.paid = paid; if (noCash) t.so = 1;
   return { t, feeFx };
 }
 export function addEntry(d) {
@@ -194,12 +196,13 @@ function buildRepay(id, d, self) {
   d = d || {}; const l = get('loan', id), D = getD(); if (!l) return err('Loan not found');
   const mine = !!self && (self.type === 'loan_repay_received' || self.type === 'loan_repay_paid') && self.link === id;
   if (D.loan[id].status !== 'Active' && !mine) return err('Loan is not active');
+  if (d.noCash) d = Object.assign({}, d, { acc: '', fee: 0 });      // repaid by a set-off: no account is touched
   if (!validAcc(d.acc)) return err('Account not found');
   const amt = Math.abs(num(d.amount)), left = r2(num(l.amount) - D.loan[id].paid + (mine ? Math.abs(num(self.amt)) : 0));
   if (amt <= 0) return err('Enter amount');
   if (amt > left + 0.005) return err('Repayment exceeds the remaining ' + left);
   const given = l.type === 'given', f = feeOf(d, str(d.acc));
-  return { t: Object.assign({ date: isDate(d.date) ? d.date : today(), desc: str(d.desc) || 'Loan Repayment: ' + l.name, type: given ? 'loan_repay_received' : 'loan_repay_paid', acc: str(d.acc), amt: given ? amt : -amt, person: l.person, link: id, fee: f.fee, feeCat: f.feeCat }, text3(d)), feeFx: f.feeFx };
+  return { t: Object.assign({ date: isDate(d.date) ? d.date : today(), desc: str(d.desc) || 'Loan Repayment: ' + l.name, type: given ? 'loan_repay_received' : 'loan_repay_paid', acc: str(d.acc), amt: given ? amt : -amt, person: l.person, link: id, fee: f.fee, feeCat: f.feeCat, so: d.noCash ? 1 : undefined }, text3(d)), feeFx: f.feeFx };
 }
 export function repayLoan(id, d) {
   const b = buildRepay(id, d); if (b.error) return b;
@@ -232,6 +235,33 @@ export function saveParts(parts) {
   const grp = built.length > 1 ? uid('G') : undefined;
   return batch(() => ok({ grp, ids: built.map(b => commit(b, { row: Object.assign(b.t.type === 'transfer' ? { id: uid('TRF') } : {}, { grp }) }).row.id) }));
 }
+// SET-OFF — what they owe you is reduced by what you owe them. No money moves. The user says what is taken from each side:
+// dues (by project) and loans, on both sides, the same total. Each piece is an ordinary entry without an account —
+//   they owe you:  a due → Receive Payment · a loan you gave → Loan Repayment Received
+//   you owe them:  a due → Make Payment    · a loan you took → Loan Repayment Paid
+// — so every figure follows the usual rules: a loan is lowered by its own repayment entry, a due by its payment, a due of
+// a project inside that project. The pieces are tied by `grp`, marked `so`, and are reversed together.
+// d: { date, amount, recv: [{prj, amount} | {loan, amount}], pay: [the same], note }
+export function setOff(personId, d) {
+  d = d || {}; const p = get('ppl', personId), D = getD(); if (!p || !D.ppl[personId]) return err('Person not found');
+  if (!isDate(d.date)) return err('Invalid date');
+  const o = owed(D.ppl[personId]), by = duesByProject(S.B, D, personId), amt = r2(Math.abs(num(d.amount))), max = r2(Math.min(o.recv, o.pay));
+  if (!(max > 0)) return err('There is nothing to set off: it needs something owed both ways');
+  if (!(amt > 0)) return err('Enter amount'); if (amt > max + 0.005) return err('At most ' + max + ' can be set off');
+  const side = (rows, mine) => {              // mine = the "you owe them" side
+    let sum = 0, dues = 0; const out = [];
+    for (const x of rows || []) { const a = r2(num(x.amount)); if (a < 0) return err('An amount cannot be less than 0'); if (!a) continue; sum = r2(sum + a);
+      if (x.loan) { const l = get('loan', x.loan); if (!l || l.person !== personId || l.type !== (mine ? 'received' : 'given')) return err('Loan not found'); out.push({ type: mine ? 'loan_repay_paid' : 'loan_repay_received', link: x.loan, amount: a }); }
+      else { const k = str(x.prj), open = Math.min((by[mine ? 'pay' : 'rec'][k]) || 0, mine ? o.payDue : o.recvDue); if (a > open + 0.005) return err('Only ' + r2(open) + ' is open as dues' + (k ? ' for that project' : '')); dues = r2(dues + a);
+        out.push({ type: mine ? 'make_payment' : 'receive_payment', person: personId, prj: k, amount: a }); } }
+    if (dues > (mine ? o.payDue : o.recvDue) + 0.005) return err('More than the open dues');
+    if (Math.abs(sum - amt) > 0.005) return err((mine ? 'What you owe ' + p.name : 'What ' + p.name + ' owes you') + ': the parts add up to ' + sum + ', not ' + amt);
+    return out;
+  };
+  const a = side(d.recv, false); if (a.error) return a; const b = side(d.pay, true); if (b.error) return b;
+  const r = saveParts(a.concat(b).map(x => Object.assign(x, { noCash: true, date: d.date, desc: 'Set-off with ' + p.name, note: str(d.note) })));
+  return r.error ? r : ok({ grp: r.grp, ids: r.ids, amount: amt });
+}
 // the Description an entry gets when none is typed (the form leaves the box empty for these, so a new name is followed)
 export function autoDesc(t) {
   const n = { loan_given: 'Loan Given: ', loan_received: 'Loan Received: ', new_deposit: 'New Deposit: ', new_fdr: 'New FDR: ', loan_repay_received: 'Loan Repayment: ', loan_repay_paid: 'Loan Repayment: ', fdr_interest: 'FDR Interest: ' }[t.type];
@@ -257,6 +287,11 @@ export function editEntry(id, d) {
   const hist = (orig.hist || []).concat([{ at: new Date().toISOString(), by: ctx.name, reason,
     prev: { type: orig.type, amt: orig.type === 'settlement' ? num(orig.net) : orig.amt, date: orig.date, desc: orig.desc, cat: orig.cat, acc: orig.acc, to: orig.to, person: orig.person, note: orig.note } }]);
   const type = str(d.type) || orig.type, D = getD();
+  if (orig.so) {                              // a set-off: its date and note, on all its pieces at once (amounts: reverse it and make it again)
+    if (type !== (orig.type === 'credit_purchase' ? 'expense' : orig.type)) return err('A set-off moves no money, so it cannot become another type — reverse it instead');
+    if (!isDate(d.date)) return err('Invalid date');
+    return batch(() => { list('tx').filter(t => t.id === id || (orig.grp && t.grp === orig.grp && t.so && isLive(t))).forEach(t => put('tx', Object.assign({}, t, { date: d.date, note: str(d.note), edited: 1, hist: (t.hist || []).concat([{ at: new Date().toISOString(), by: ctx.name, reason, prev: { type: t.type, amt: t.amt, date: t.date, note: t.note } }]) }))); return ok({ id }); });
+  }
   if (orig.type === 'settlement') {
     if (type !== 'settlement') return err('A net settlement moves no money, so it cannot become another type — reverse it instead');
     const o = owed(D.ppl[orig.person]), amt = r2(Math.abs(num(d.amount))), max = r2(Math.max(num(orig.net), Math.min(o.recvDue, o.payDue) + num(orig.net)));
@@ -264,7 +299,7 @@ export function editEntry(id, d) {
     if (!isDate(d.date)) return err('Invalid date');
     put('tx', Object.assign({}, orig, { date: d.date, net: amt, note: str(d.note), edited: 1, hist })); return ok({ id });
   }
-  if (type === 'settlement') return err('Use “Net settle” on the person’s page to make a net settlement');
+  if (type === 'settlement') return err('Use “Set off” on the person’s page');
   const b = build(Object.assign({}, d, { type }), orig); if (b.error) return b;
   // the record this entry opened (a loan, a deposit, an FDR), and the other entries that hang on it
   const own = OWNER[orig.type], ownId = own && orig.link && get(own, orig.link) ? orig.link : '', keepRec = !!ownId && !!b.rec && b.rec[0] === own;
@@ -306,8 +341,10 @@ export function reverseEntry(id) {
     const stamp = { st: 'R', revAt: new Date().toISOString(), revBy: ctx.name };
     patch('tx', id, stamp);
     list('tx').forEach(f => { if (f.link === id && f.kind === 'fee' && isLive(f)) patch('tx', f.id, stamp); });
+    // a set-off is one thing: the other side would be left hanging, so all its pieces are reversed together
+    let n = 1; if (t.so && t.grp) list('tx').forEach(x => { if (x.grp === t.grp && x.so && x.id !== id && isLive(x)) { patch('tx', x.id, stamp); n++; } });
     emiSync();
-    return ok();
+    return ok({ count: n });
   });
 }
 // Put an entry (and its fee) on a project. Only the project changes — no balance moves.

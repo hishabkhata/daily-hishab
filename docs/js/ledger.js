@@ -370,8 +370,8 @@ export function periodSummary(B, D, from, to) {
       if (D.isIncomeCharge(t)) { all.inc -= Math.abs(a); all.chg += Math.abs(a); if (mine) { inc -= Math.abs(a); chg += Math.abs(a); } }
       else { all.exp += Math.abs(a); if (mine) exp += Math.abs(a); }
     }
-    else if (t.type === 'receive_payment') rec += Math.abs(a);                      // Received / Paid = payments only, the same
-    else if (t.type === 'make_payment' || t.type === 'pay_bill') pay += Math.abs(a);  // figures as the Payments page (loan repayments are not payments)
+    else if (t.type === 'receive_payment') { if (!t.so) rec += Math.abs(a); }                    // Received / Paid = payments only, the same figures as the
+    else if (t.type === 'make_payment' || t.type === 'pay_bill') { if (!t.so) pay += Math.abs(a); }  // Payments page (not loan repayments; not set-offs: no money moved)
     if (mine && PX[t.id]) payExp += PX[t.id].full;          // payments that are expenses (see payExpense)
   });
   exp += payExp;

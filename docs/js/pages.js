@@ -5,7 +5,7 @@ import { pages, acts, inputs, h, sheet, ask, menu, form, toast, render, kpi, kv,
 import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, standing, owed, srcLabel } from './ledger.js';
 import { cardOverview, EMI_MONTHS, installment } from './cards.js';
 import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, byDateAsc, lc, MAIN } from './util.js';
-import { openEntry, accountForm, personForm, prjOpts } from './form.js';
+import { openEntry, accountForm, personForm, prjOpts, setoffForm } from './form.js';
 
 export const nm = (coll, id) => { const r = S.B[coll][id]; return r && !r.d ? r.name : id ? '(deleted)' : ''; };
 // entry type → icon and its colour
@@ -33,7 +33,7 @@ export function txRow(t, shown) {
   const B = S.B, cat = nm('cat', t.cat), what = cat ? cat + (t.sub ? ' › ' + nm('cat', t.sub) : '') : typeLabel(t.type), byCard = !!(t.acc && B.acc[t.acc] && B.acc[t.acc].type === 'cc');
   const where = t.type === 'transfer' ? h(nm('acc', t.acc) + ' → ' + nm('acc', t.to)) : [t.acc ? (byCard ? ic('card', 12, 2) : '') + h(nm('acc', t.acc)) : '', t.person ? h(nm('ppl', t.person)) : '', t.inv ? h(nm('inv', t.inv)) : ''].filter(Boolean).join(' · ');
   const due = t.type === 'credit_purchase' ? r2(Math.abs(t.amt) - num(t.paid)) : 0, icon = ICON[t.type] || ['book', 'n'];
-  const flags = (t.st === 'R' ? '<span class="tag rd">Reversed</span>' : '') + (t.edited ? '<span class="tag bl">Edited</span>' : '') + (due > 0 ? '<span class="tag o">বাকি ' + money(due) + '</span>' : '') + (t.prj ? '<span class="tag">' + ic('folder', 11, 2) + h(nm('prj', t.prj)) + '</span>' : '');
+  const flags = (t.st === 'R' ? '<span class="tag rd">Reversed</span>' : '') + (t.edited ? '<span class="tag bl">Edited</span>' : '') + (t.so ? '<span class="tag">Set-off · no cash</span>' : '') + (due > 0 ? '<span class="tag o">বাকি ' + money(due) + '</span>' : '') + (t.prj ? '<span class="tag">' + ic('folder', 11, 2) + h(nm('prj', t.prj)) + '</span>' : '');
   const date = shortDate(t.date) + (t.date.slice(0, 4) !== today().slice(0, 4) ? ' ' + t.date.slice(0, 4) : '');
   const tone = shown !== undefined ? ' t-out' : t.type === 'transfer' || t.type === 'settlement' ? '' : num(t.amt) >= 0 ? ' t-in' : ' t-out';
   return '<button class="row tx' + tone + (t.st === 'R' ? ' rev' : '') + '" data-a="tx" data-id="' + h(t.id) + '">' + ico(icon[0], icon[1]) + '<div class="m"><div class="t">' + h(t.desc || typeLabel(t.type)) + '</div><div class="d">' + h(what) + (where ? ' · ' + where : '') + '</div>' + (flags ? '<div class="x">' + flags + '</div>' : '') + '</div>' +
@@ -55,6 +55,7 @@ acts.tx = el => {
     if (t.cat) x += kv('Category', h(nm('cat', t.cat) + (t.sub ? ' › ' + nm('cat', t.sub) : '')));
     if (t.type === 'transfer') x += kv('From', h(nm('acc', t.acc))) + kv('To', h(nm('acc', t.to))) + (t.rate ? kv('Rate', MAIN.sym + t.rate) + kv('Arrived', units(t.recv, symOf(B, accCur(B, t.to)).trim())) : '');
     else if (t.acc) x += kv('Account', h(nm('acc', t.acc)));
+    else if (t.so) x += kv('Paid by', 'Set-off — no money moved');
     if (t.fx) x += kv('Foreign amount', units(t.fx.a, symOf(B, t.fx.c).trim()) + ' @ ' + MAIN.sym + t.fx.r + ' = ' + money(Math.abs(t.amt)));
     if (t.type === 'credit_purchase') x += kv('Paid now', money(t.paid)) + kv('Still owed (বাকি)', money(due), 'neg');
     if (t.person) x += kv('Person', '<button class="lnk" data-a="party" data-id="' + h(t.person) + '">' + h(nm('ppl', t.person)) + '</button>');
@@ -65,7 +66,7 @@ acts.tx = el => {
     const parts = t.grp ? list('tx').filter(o => o.grp === t.grp && !o.d && o.kind !== 'fee') : [];
     x += kv('Entered by', h((t.by || '—') + (t.at ? ' · ' + niceDate(String(t.at).slice(0, 10)) : ''))) + '</div>';
     // one payment that was allocated to several things: its parts, each an entry of its own
-    if (parts.length > 1) x += card('One payment of ' + money(parts.reduce((a, o) => a + (isLive(o) ? Math.abs(num(o.amt)) : 0), 0)) + ' — allocated', '<div class="rows">' + parts.sort(byDateDesc).map(o => '<button class="row" ' + (o.id === id ? 'disabled style="cursor:default;color:inherit"' : 'data-a="tx" data-id="' + h(o.id) + '"') + '><div class="m"><div class="t">' + h(typeLabel(o.type)) + (o.id === id ? ' <span class="tag">this entry</span>' : '') + (o.st === 'R' ? ' <span class="tag rd">Reversed</span>' : '') + '</div><div class="d">' + h(o.desc || '') + '</div></div><div class="a">' + money(Math.abs(num(o.amt))) + '</div></button>').join('') + '</div>');
+    if (parts.length > 1) x += card(t.so ? 'Set-off of ' + money(parts.reduce((a, o) => a + (isLive(o) ? Math.abs(num(o.amt)) : 0), 0) / 2) + ' — no money moved' : 'One payment of ' + money(parts.reduce((a, o) => a + (isLive(o) ? Math.abs(num(o.amt)) : 0), 0)) + ' — allocated', '<div class="rows">' + parts.sort(byDateDesc).map(o => '<button class="row" ' + (o.id === id ? 'disabled style="cursor:default;color:inherit"' : 'data-a="tx" data-id="' + h(o.id) + '"') + '><div class="m"><div class="t">' + h(typeLabel(o.type)) + (o.id === id ? ' <span class="tag">this entry</span>' : '') + (o.st === 'R' ? ' <span class="tag rd">Reversed</span>' : '') + '</div><div class="d">' + h(o.desc || '') + '</div></div><div class="a">' + money(Math.abs(num(o.amt))) + '</div></button>').join('') + '</div>');
     if (fxv) { const sym = symOf(B, fxv.cur).trim(), lbl = { withdrawn: 'withdrawn', fee: 'paid as fee', spent: 'spent', exchanged: 'exchanged' };
       x += card(MAIN.sym.trim() + ' value — actually received', fxv.segs.map(s => kv(units(s.u, sym) + ' ' + lbl[s.kind] + ' on ' + shortDate(s.date) + ' @ ' + MAIN.sym + r2(s.rate), money(s.u * s.rate))).join('') + Object.keys(fxv.open).map(k => kv(units(fxv.open[k], sym) + ' still in ' + h(k) + ' @ standard ' + MAIN.sym.trim() + fxv.std, money(fxv.open[k] * fxv.std))).join('') + kv('Counted as income', money(fxv.value), 'tot') +
         (fxv.openUnits > 0 ? '<div class="hint">Money not yet withdrawn is counted at the standard rate in Settings and updates when you withdraw it.</div>' : '')); }
@@ -77,14 +78,14 @@ acts.tx = el => {
       if (!t.kind) x += '<button class="btn" data-a="editEntry" data-id="' + h(id) + '">✏️ Edit</button>';
       else if (t.kind === 'fee' && D.parentOf[id]) x += '<button class="btn" data-a="editEntry" data-id="' + h(t.link) + '">✏️ Edit (the fee is changed in its entry)</button>';
       if (isCard && !onPlan && !t.kind && accCur(B, t.acc) === 'BDT') x += '<button class="btn" data-a="toEmi" data-id="' + h(id) + '">💳 Convert to EMI (instalments)</button>';
-      if (!t.kind) x += '<button class="btn d" data-a="reverse" data-id="' + h(id) + '">↩ Reverse this entry</button>';
+      if (!t.kind) x += '<button class="btn d" data-a="reverse" data-id="' + h(id) + '">' + (t.so && t.grp ? '↩ Reverse this set-off (all its parts)' : '↩ Reverse this entry') + '</button>';
       x += '</div>';
       if (t.kind === 'emi') x += '<div class="hint">This entry is made by an EMI plan. To change it, open the card and change or close the plan.</div>';
     }
     return x;
   } });
 };
-acts.reverse = async el => { const t = S.B.tx[el.dataset.id]; if (!t) return; if (!(await ask('Reverse “' + (t.desc || typeLabel(t.type)) + '”?\nIts effect on balances is removed. The entry stays in the list, marked Reversed.', 'Reverse', true))) return; const r = A.reverseEntry(t.id); toast(r.error || 'Reversed', !!r.error); };
+acts.reverse = async el => { const t = S.B.tx[el.dataset.id]; if (!t) return; if (!(await ask(t.so && t.grp ? 'Reverse this set-off?\nAll its parts are reversed together: both sides owe again what they owed before it.' : 'Reverse “' + (t.desc || typeLabel(t.type)) + '”?\nIts effect on balances is removed. The entry stays in the list, marked Reversed.', 'Reverse', true))) return; const r = A.reverseEntry(t.id); toast(r.error || 'Reversed', !!r.error); };
 acts.toEmi = el => emiForm([el.dataset.id]);
 export function emiForm(txnIds) {
   const t = S.B.tx[txnIds[0]], P = Math.abs(num(t.amt)), feeOf = v => (v.feeType === 'pct' ? r2(P * num(v.fee) / 100) : num(v.fee));
@@ -233,7 +234,7 @@ const PAY_TYPES = ['add_receivable', 'add_payable', 'receive_payment', 'make_pay
 pages.payments = { title: 'Payments', render() {
   const D = getD(), r = range('pay'), rows = D.live.filter(t => PAY_TYPES.indexOf(t.type) >= 0 && t.date >= r.from && t.date <= r.to), byP = {}, byC = {};
   let paid = 0, recv = 0, adv = 0, bill = 0, all = 0;
-  rows.forEach(t => { const a = Math.abs(D.bdt(t));
+  rows.forEach(t => { const a = t.so ? 0 : Math.abs(D.bdt(t));       // a set-off is listed, but no money moved: it is in no total
     if (t.type === 'make_payment' || t.type === 'pay_bill') paid += a; if (t.type === 'receive_payment') recv += a; if (t.type === 'advance_payment') adv += a; if (t.type === 'pay_bill') bill += a;
     if (t.type !== 'add_receivable' && t.type !== 'add_payable') { const c = nm('cat', t.cat) || typeLabel(t.type); byC[c] = (byC[c] || 0) + a; all += a; }
     if (t.person) { const p = byP[t.person] = byP[t.person] || { paid: 0, recv: 0, due: 0 }; if (t.type === 'receive_payment') p.recv += a; else if (t.type === 'add_receivable' || t.type === 'add_payable') p.due += a; else p.paid += a; } });
@@ -357,6 +358,7 @@ acts.pplTab = el => { pplTab = el.dataset.t; render(); };
 inputs.pplQ = el => { pplQ = el.value; render(); };
 acts.addPerson = () => personForm('');
 acts.editPerson = el => personForm('', null, el.dataset.id);
+acts.setoff = el => setoffForm(el.dataset.id);
 acts.settle = async el => { const id = el.dataset.id; if (!(await ask('Net settle ' + nm('ppl', id) + '?\nWhat they owe you is set off against what you owe them.', 'Settle'))) return; const r = A.settleNet(id); toast(r.error || 'Settled ' + money(r.amount), !!r.error); };
 acts.party = el => {
   const id = el.dataset.id;
@@ -376,7 +378,7 @@ acts.party = el => {
     return '<div class="two"><div class="k"><div class="l">Receivable (পাওনা)</div><div class="v pos">' + money(s.recv) + '</div></div><div class="k"><div class="l">Payable (দেনা)</div><div class="v neg">' + money(s.pay) + '</div></div></div>' +
       '<div class="note ' + (s.net >= 0 ? 'g' : 'r') + '" style="text-align:center"><div style="font-size:20px;font-weight:700">' + money(Math.abs(s.net)) + '</div>' + (s.net > 0 ? h(p.name) + ' owes you (আপনার পাওনা)' : s.net < 0 ? 'You owe ' + h(p.name) + ' (আপনার দেনা)' : 'Settled (মিটে গেছে)') + '</div>' +
       '<div class="bar noprint"><button class="btn p" data-a="addEntry" data-type="receive_payment" data-person="' + q + '">Receive (পেলাম)</button><button class="btn" data-a="addEntry" data-type="make_payment" data-person="' + q + '">Pay (দিলাম)</button><button class="btn" data-a="addEntry" data-type="add_receivable" data-person="' + q + '">Add due</button><button class="btn" data-a="addEntry" data-type="add_payable" data-person="' + q + '">I owe</button>' +
-      (s.recvDue > 0 && s.payDue > 0 ? '<button class="btn" data-a="settle" data-id="' + q + '">Net settle</button>' : '') + '<button class="btn s" data-a="editPerson" data-id="' + q + '">Edit</button><button class="btn s d" data-a="delMaster" data-coll="ppl" data-id="' + q + '">Delete</button></div>' +
+      (s.recv > 0 && s.pay > 0 ? '<button class="btn" data-a="setoff" data-id="' + q + '">Set off</button>' : '') + '<button class="btn s" data-a="editPerson" data-id="' + q + '">Edit</button><button class="btn s d" data-a="delMaster" data-coll="ppl" data-id="' + q + '">Delete</button></div>' +
       // open loans: each opens the loan, where its repayment is recorded (Receive / Pay above are payments — they do not lower a loan)
       (s.loans.length ? '<div class="card"><div class="rows">' + s.loans.map(l => '<button class="row" data-a="loan" data-id="' + h(l.id) + '">' + ico('loan', 'vi') + '<div class="m"><div class="t">' + h(l.name) + '</div><div class="d">' + (l.type === 'given' ? 'Loan you gave' : 'Loan you took') + ' · tap to record a repayment</div></div><div class="a ' + (l.type === 'given' ? 'pos' : 'neg') + '">' + money(l.left) + '<small>left</small></div></button>').join('') + '</div>' +
         '<div class="hint">A payment is not a loan: Receive / Pay never change a loan. Tap the loan to record its repayment.</div></div>' : '') +
