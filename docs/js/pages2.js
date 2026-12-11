@@ -1,7 +1,7 @@
 // Daily Hishab — pages: Shopping List, Investments, Projects, Reports, Income Tax, Categories.
 import { S, get, list, getD, setting } from './store.js';
 import * as A from './actions.js';
-import { pages, acts, inputs, h, sheet, ask, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, softNext, $, choose, ico, hue, bcard } from './ui.js';
+import { pages, acts, inputs, h, sheet, ask, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, softNext, $, choose, ico, ic, hue, bcard } from './ui.js';
 import { balances, periodSummary, incomeRows, expenseRows, projectTotals, unassignedCosts, taxNet, accCur, symOf, rateOf, currencies, typeLabel, isLive, INCOME_TYPES, EXPENSE_TYPES, NO_CASH, INV_TYPES, srcLabel, owed } from './ledger.js';
 import { EMI_MONTHS, installment, firstBill, cardOverview } from './cards.js';
 import { curFYStart, fyLabel } from './tax.js';
@@ -10,6 +10,7 @@ import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, parseAmo
 import { accOpts, personOpts, prjOpts, catOpts, subOpts, personForm, projectForm, investmentForm, categoryForm, accountForm, quickCat, catAdd } from './form.js';
 import { nm, txRow, qs, partyRow, partyBal, accCard } from './pages.js';
 import * as ads from './ads.js';
+import { shopSaved } from './share.js';
 
 const card = (title, body, extra) => '<div class="card"><h3><span>' + title + '</span>' + (extra || '') + '</h3>' + body + '</div>';
 
@@ -94,11 +95,13 @@ acts.shopOut = () => {
     onSubmit: (v, F) => { if (v.feeOn && v.type !== 'credit' && v.feeType === 'pct' && !(num(v.fee) > 0 && num(v.fee) < 100)) return 'Enter the fee percent (more than 0, less than 100)';
       if (v.emiOn && v.efeeType === 'pct' && num(v.efee) >= 100) return 'The processing fee percent must be less than 100';
       if (!v.bid) v.bid = 'B' + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 46656).toString(36).toUpperCase(); const r = A.shopCheckout(Object.assign(spec(v), { batchId: v.bid }), true); if (r.error) return r.error;
-      F.close(); toast(r.emiNote ? 'Saved, but the EMI plan was not created: ' + r.emiNote : 'Purchase saved ✓', !!r.emiNote); ads.afterEntry(() => !!document.querySelector('#layers .layer')); } });
+      F.close(); toast(r.emiNote ? 'Saved, but the EMI plan was not created: ' + r.emiNote : 'Purchase saved ✓', !!r.emiNote);
+      // the receipt of the purchase, ready to share (its sheet does not hold back the ad that follows an entry)
+      ads.afterEntry(() => !!document.querySelector('#layers .layer:not(.shdone)')); if (r.batchId) shopSaved(r.batchId); } });
 };
 acts.shopHist = () => sheet('Shopping history', '', { render: () => { const bs = list('shopb').sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (a.at < b.at ? 1 : -1)));
   return bs.map(b => { const items = list('shop').filter(i => i.batch === b.id && i.st === 'P');
-    return '<div class="card"><h3><span>' + niceDate(b.date) + ' · ' + items.length + ' item' + (items.length > 1 ? 's' : '') + '</span><span>' + money(b.total) + '</span></h3><div class="sm mut" style="margin-bottom:6px">' + h([b.type === 'paid' ? 'Fully paid' : b.type === 'credit' ? 'On credit' : 'Partly paid', nm('acc', b.acc), nm('ppl', b.person), b.due ? 'due ' + money(b.due) : '', b.disc ? 'discount ' + b.disc : '', b.emi ? 'EMI' : ''].filter(Boolean).join(' · ')) + '</div><div class="rows">' +
+    return '<div class="card"><h3><span>' + niceDate(b.date) + ' · ' + items.length + ' item' + (items.length > 1 ? 's' : '') + '</span><span>' + money(b.total) + ' <button class="btn s" style="margin-left:6px;vertical-align:middle" data-a="shareShop" data-id="' + h(b.id) + '" aria-label="Share this purchase">' + ic('share', 15, 2) + 'Share</button></span></h3><div class="sm mut" style="margin-bottom:6px">' + h([b.type === 'paid' ? 'Fully paid' : b.type === 'credit' ? 'On credit' : 'Partly paid', nm('acc', b.acc), nm('ppl', b.person), b.due ? 'due ' + money(b.due) : '', b.disc ? 'discount ' + b.disc : '', b.emi ? 'EMI' : ''].filter(Boolean).join(' · ')) + '</div><div class="rows">' +
       items.map(i => '<button class="row" data-a="tx" data-id="' + h(i.txn) + '"><div class="m"><div class="t">' + h(i.name) + (i.qty ? ' <span class="tag">' + h(i.qty) + '</span>' : '') + '</div><div class="d">' + h(nm('cat', i.cat) + (i.sub ? ' › ' + nm('cat', i.sub) : '') + (i.note ? ' · ' + i.note : '')) + '</div></div><div class="a">' + money(i.priceBdt) + '</div></button>').join('') + '</div></div>'; }).join('') || '<div class="empty">Nothing bought through the list yet.</div>'; } });
 
 // ---------------------------------------------------------------- Investments

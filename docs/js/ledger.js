@@ -214,6 +214,18 @@ export function owed(p) {
   return { recvDue: r.due, recvLoan: r.loan, overRecv: r.over, payDue: y.due, payLoan: y.loan, overPaid: y.over, asset, liab,
     recv: asset, pay: liab, net: r2(asset - liab) };
 }
+// One person's statement, oldest first: after each entry, what is owed each way by the same rule (owed) —
+// dA / dL = how the entry moved what they owe you / what you owe them · over = the part of a payment beyond the dues ·
+// net = the balance after it (+ they owe you). The person's page shows it, and the shared picture is drawn from it.
+export function personStatement(B, D, personId) {
+  const MOVE = { add_receivable: ['recv', 1], loan_given: ['recv', 1], receive_payment: ['recv', -1], loan_repay_received: ['recv', -1], add_payable: ['pay', 1], loan_received: ['pay', 1], make_payment: ['pay', -1], loan_repay_paid: ['pay', -1] };
+  const c = { recv: 0, pay: 0, lrecv: 0, lpay: 0, stl: 0 }; let was = owed(c);
+  return D.live.filter(t => t.person === personId).sort(byDateAsc).map(t => { const a = Math.abs(num(t.amt)), m = MOVE[t.type], l = LOAN_MAP[t.type];
+    if (t.type === 'credit_purchase') c.pay += a - Math.min(num(t.paid), a); else if (m) c[m[0]] += m[1] * a; if (l) c[l[0]] += l[1] * a;
+    if (t.type === 'settlement') { c.recv -= num(t.net); c.pay -= num(t.net); c.stl += num(t.net); }
+    const o = owed(c), dA = r2(o.asset - was.asset), dL = r2(o.liab - was.liab), over = t.type === 'make_payment' ? r2(a + dL) : t.type === 'receive_payment' ? r2(a + dA) : 0; was = o;
+    return { t, dA, dL, over, net: o.net }; });
+}
 // Where you stand with one person: what is owed both ways and their open loans.
 export function standing(B, D, personId) {
   const o = owed(D.ppl[personId]), loans = [];

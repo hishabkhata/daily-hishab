@@ -206,6 +206,8 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;co
 .qs .q span:last-child{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.25;text-align:center}
 .qs .q.x{animation:qin .22s ease-out both}
 @keyframes qin{from{opacity:0;transform:translateY(-6px)}}
+/* the picture in the Share sheet of a person's page */
+.shpic{display:block;width:100%;max-width:520px;margin:10px auto 0;border-radius:14px;border:1px solid var(--bd);box-shadow:var(--sh)}
 .qa.sm{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;padding:10px 4px 4px;margin-bottom:12px;max-width:560px}
 .qa.sm .q{gap:5px;font-size:11px;padding:2px 1px 6px}.qa.sm .q .qi{width:42px;height:42px;border-radius:14px}
 /* a search box with its icon, at the right of a page's top row */

@@ -2,10 +2,11 @@
 import { S, get, list, getD } from './store.js';
 import * as A from './actions.js';
 import { pages, acts, inputs, h, sheet, ask, menu, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, pref, setPref, showPage, view, choose, ic, ico, avatar, greeting, hue, bcard } from './ui.js';
-import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, standing, owed, srcLabel } from './ledger.js';
+import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, standing, owed, personStatement, srcLabel } from './ledger.js';
 import { cardOverview, EMI_MONTHS, installment } from './cards.js';
 import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, byDateAsc, lc, MAIN } from './util.js';
 import { openEntry, accountForm, personForm, prjOpts, setoffForm } from './form.js';
+import './share.js';                       // the Share button of a person's page (acts.sharePerson)
 
 export const nm = (coll, id) => { const r = S.B[coll][id]; return r && !r.d ? r.name : id ? '(deleted)' : ''; };
 // entry type → icon and its colour
@@ -71,6 +72,7 @@ acts.tx = el => {
       x += card(MAIN.sym.trim() + ' value — actually received', fxv.segs.map(s => kv(units(s.u, sym) + ' ' + lbl[s.kind] + ' on ' + shortDate(s.date) + ' @ ' + MAIN.sym + r2(s.rate), money(s.u * s.rate))).join('') + Object.keys(fxv.open).map(k => kv(units(fxv.open[k], sym) + ' still in ' + h(k) + ' @ standard ' + MAIN.sym.trim() + fxv.std, money(fxv.open[k] * fxv.std))).join('') + kv('Counted as income', money(fxv.value), 'tot') +
         (fxv.openUnits > 0 ? '<div class="hint">Money not yet withdrawn is counted at the standard rate in Settings and updates when you withdraw it.</div>' : '')); }
     if (t.hist && t.hist.length) x += card('Edit history', t.hist.map(e => '<div class="kv"><span>' + h((e.at ? niceDate(String(e.at).slice(0, 10)) + ' · ' : '') + (e.by || '')) + '<br><span class="sm">' + h(e.reason || '') + '</span></span><span>' + (e.prev && e.prev.amt !== undefined ? 'was ' + money(e.prev.amt) : '') + (e.prev && e.prev.type && e.prev.type !== t.type ? '<br><span class="sm mut">' + h(typeLabel(e.prev.type)) + '</span>' : '') + '</span></div>').join(''));
+    x += '<div class="menu noprint"><button class="btn" data-a="shareTx" data-id="' + h(id) + '">' + ic('share', 17, 2) + 'Share receipt</button></div>';      // a receipt of this entry, as a picture
     if (live && A.isAdmin()) {
       x += '<div class="menu noprint">';
       // every entry can be edited, and its type changed. A service fee is a part of its entry, so Edit opens that entry;
@@ -364,21 +366,12 @@ acts.party = el => {
   const id = el.dataset.id;
   sheet(nm('ppl', id), '', { render: () => {
     const B = S.B, D = getD(), p = get('ppl', id); if (!p) return '<div class="empty">Deleted</div>';
-    const s = standing(B, D, id), MOVE = { add_receivable: ['recv', 1], loan_given: ['recv', 1], receive_payment: ['recv', -1], loan_repay_received: ['recv', -1], add_payable: ['pay', 1], loan_received: ['pay', 1], make_payment: ['pay', -1], loan_repay_paid: ['pay', -1] },
-      LOAN = { loan_given: ['lrecv', 1], loan_repay_received: ['lrecv', -1], loan_received: ['lpay', 1], loan_repay_paid: ['lpay', -1] };
-    // the statement: after each entry, what is owed each way by the same rule as everywhere else (ledger.owed) —
-    // dA / dL = how the entry moved what they owe you / what you owe them; over = the part of a payment beyond the dues
-    const c = { recv: 0, pay: 0, lrecv: 0, lpay: 0, stl: 0 }; let was = owed(c);
-    const rows = D.live.filter(t => t.person === id).sort(byDateAsc).map(t => { const a = Math.abs(num(t.amt)), m = MOVE[t.type], l = LOAN[t.type];
-      if (t.type === 'credit_purchase') c.pay += a - Math.min(num(t.paid), a); else if (m) c[m[0]] += m[1] * a; if (l) c[l[0]] += l[1] * a;
-      if (t.type === 'settlement') { c.recv -= num(t.net); c.pay -= num(t.net); c.stl += num(t.net); }
-      const o = owed(c), dA = r2(o.asset - was.asset), dL = r2(o.liab - was.liab), over = t.type === 'make_payment' ? r2(a + dL) : t.type === 'receive_payment' ? r2(a + dA) : 0; was = o;
-      return { t, dA, dL, over, net: o.net }; }).reverse();
+    const s = standing(B, D, id), rows = personStatement(B, D, id).reverse();      // the statement, the newest entry first
     const q = h(id);
     return '<div class="two"><div class="k"><div class="l">Receivable (পাওনা)</div><div class="v pos">' + money(s.recv) + '</div></div><div class="k"><div class="l">Payable (দেনা)</div><div class="v neg">' + money(s.pay) + '</div></div></div>' +
       '<div class="note ' + (s.net >= 0 ? 'g' : 'r') + '" style="text-align:center"><div style="font-size:20px;font-weight:700">' + money(Math.abs(s.net)) + '</div>' + (s.net > 0 ? h(p.name) + ' owes you (আপনার পাওনা)' : s.net < 0 ? 'You owe ' + h(p.name) + ' (আপনার দেনা)' : 'Settled (মিটে গেছে)') + '</div>' +
       '<div class="bar noprint"><button class="btn p" data-a="addEntry" data-type="receive_payment" data-person="' + q + '">Receive (পেলাম)</button><button class="btn" data-a="addEntry" data-type="make_payment" data-person="' + q + '">Pay (দিলাম)</button><button class="btn" data-a="addEntry" data-type="add_receivable" data-person="' + q + '">Add due</button><button class="btn" data-a="addEntry" data-type="add_payable" data-person="' + q + '">I owe</button>' +
-      (s.recv > 0 && s.pay > 0 ? '<button class="btn" data-a="setoff" data-id="' + q + '">Set off</button>' : '') + '<button class="btn s" data-a="editPerson" data-id="' + q + '">Edit</button><button class="btn s d" data-a="delMaster" data-coll="ppl" data-id="' + q + '">Delete</button></div>' +
+      (s.recv > 0 && s.pay > 0 ? '<button class="btn" data-a="setoff" data-id="' + q + '">Set off</button>' : '') + '<button class="btn" data-a="sharePerson" data-id="' + q + '">' + ic('share', 16, 2) + 'Share</button><button class="btn s" data-a="editPerson" data-id="' + q + '">Edit</button><button class="btn s d" data-a="delMaster" data-coll="ppl" data-id="' + q + '">Delete</button></div>' +
       // open loans: each opens the loan, where its repayment is recorded (Receive / Pay above are payments — they do not lower a loan)
       (s.loans.length ? '<div class="card"><div class="rows">' + s.loans.map(l => '<button class="row" data-a="loan" data-id="' + h(l.id) + '">' + ico('loan', 'vi') + '<div class="m"><div class="t">' + h(l.name) + '</div><div class="d">' + (l.type === 'given' ? 'Loan you gave' : 'Loan you took') + ' · tap to record a repayment</div></div><div class="a ' + (l.type === 'given' ? 'pos' : 'neg') + '">' + money(l.left) + '<small>left</small></div></button>').join('') + '</div>' +
         '<div class="hint">A payment is not a loan: Receive / Pay never change a loan. Tap the loan to record its repayment.</div></div>' : '') +

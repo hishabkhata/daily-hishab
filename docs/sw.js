@@ -1,10 +1,10 @@
 /* Daily Hishab — offline support. The whole app is stored on the device at install, so it opens instantly and
    works with no connection. >>> Raise BUILD every time you upload changed files (also after editing config.js). <<< */
-const VERSION = '1.0', BUILD = 14;            // the app stays "1.0"; BUILD is the upload counter — raise it on every upload
+const VERSION = '1.0', BUILD = 16;            // the app stays "1.0"; BUILD is the upload counter — raise it on every upload
 const CACHE = 'dhapp-' + VERSION + '-' + BUILD;
 const FILES = ['./', 'index.html', 'config.js', 'manifest.webmanifest', 'css/app.css',
   'js/theme.js', 'js/app.js', 'js/util.js', 'js/store.js', 'js/ledger.js', 'js/cards.js', 'js/tax.js', 'js/taxreport.js', 'js/actions.js', 'js/sync.js', 'js/account.js', 'js/ads.js',
-  'js/importer.js', 'js/ui.js', 'js/form.js', 'js/pages.js', 'js/pages2.js', 'js/settings.js', 'js/gate.js',
+  'js/importer.js', 'js/ui.js', 'js/form.js', 'js/pages.js', 'js/pages2.js', 'js/settings.js', 'js/gate.js', 'js/share.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon-32.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.indexOf('dhapp-') === 0 && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
