@@ -1,15 +1,17 @@
 // Daily Hishab — share as a picture: a person's account, one entry (a receipt), a shopping purchase.
 // A Share button draws the page as a picture and hands it to the phone's share menu (WhatsApp, Messenger, …) or saves
 // it. Nothing leaves the device except the picture the user sends: there is no server and no link.
-//   · The pictures are written for BOTH readers: names, never "you" / "I" ("Mahmud owes Azad ৳950").
-//   · They carry the descriptions of the entries, but not the private Notes or the categories.
-//   · A long list (a statement, a big purchase) is drawn on several pictures (pages).
-// How it is built: doc…(id) says what the picture holds (no drawing — a list of blocks and one table); render(doc)
-// draws it; openShare shows it with Share… / Save picture.
+//   · A person's account is drawn AS ITS PAGE LOOKS in the app — the two boxes, the balance, the open loans and the
+//     statement rows, in the same words — without the buttons and the hints. A line at the foot says who shared it.
+//   · A receipt (one entry, a shopping purchase) is written for both readers, with names.
+//   · None of them carries the private Notes or the categories. A long list is drawn on several pictures (pages).
+// How it is built: statementData / docEntry / docShop say what a picture holds (no drawing); renderPage draws the
+// person's page, render draws a receipt; openShare shows the picture with Share… / Save picture.
 import { S, getD, get, list, setting } from './store.js';
 import { standing, personStatement, typeLabel, isLive, IN_TYPES, symOf, accCur } from './ledger.js';
 import { user, autoDesc } from './actions.js';
-import { money, units, num, r2, today, isDate } from './util.js';
+import { money, units, num, r2, today, isDate, shortDate } from './util.js';
+import { ICON } from './pages.js';            // (pages.js loads this file too: ICON is only read when a picture is drawn)
 import { acts, sheet, toast, h, ic, $ } from './ui.js';
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -27,30 +29,25 @@ const whatOf = (t, them) => (them && WHAT[t.type] ? WHAT[t.type].replace('{t}', 
 // "Make Payment") is my side's wording, so the loan's own name — or the neutral wording — is used instead.
 const titleOf = (t, what) => (t.desc && t.desc !== autoDesc(t) && t.desc !== typeLabel(t.type) ? t.desc : (t.link && (get('loan', t.link) || get('dep', t.link) || get('fdr', t.link) || {}).name) || what);
 
-// ---------------------------------------------------------------- 1. a person's account
-// me = whose book it is (the user who shares) · them = the person. net > 0: they owe me.
+// ---------------------------------------------------------------- 1. a person's account — as its page shows it
+// The same figures and the same words as the person's page (pages.js, acts.party): Receivable / Payable, the balance,
+// the open loans, and the statement rows, the newest first.
 export function statementData(personId) {
   const B = S.B, D = getD(), p = get('ppl', personId); if (!p) return null;
-  const me = myName(), them = p.name, s = standing(B, D, personId);
-  const says = net => (net > 0 ? them + ' owes ' + me : net < 0 ? me + ' owes ' + them : 'Settled');
-  const rows = personStatement(B, D, personId).map(x => { const t = x.t, what = whatOf(t, them), a = t.type === 'settlement' ? num(t.net) : Math.abs(num(t.amt)), paidThen = t.type === 'credit_purchase' ? Math.min(num(t.paid), a) : 0, title = titleOf(t, what);
-    return { date: t.date, title, sub: [title === what ? '' : what, t.so ? 'set-off, no cash' : '', paidThen > 0 ? money(paidThen) + ' paid then' : '', x.dA === 0 && x.dL === 0 && t.type !== 'settlement' ? 'balance not changed' : ''].filter(Boolean).join(' · '),
-      amount: a, net: x.net, bal: Math.abs(x.net), who: x.net > 0 ? them + ' owes' : x.net < 0 ? me + ' owes' : 'Settled' }; });
-  return { me, them, date: today(), recv: s.recv, pay: s.pay, net: s.net, netText: says(s.net) + (s.net ? ' ' + money(Math.abs(s.net)) : ''), recvLabel: them + ' owes ' + me, payLabel: me + ' owes ' + them,
-    loans: s.loans.map(l => ({ name: l.name, sub: l.type === 'given' ? 'Loan to ' + them : 'Loan from ' + them, left: l.left, mine: l.type !== 'given' })), rows };
+  const s = standing(B, D, personId), them = p.name;
+  const rows = personStatement(B, D, personId).reverse().map(x => { const t = x.t, ch = r2(x.dA - x.dL), tags = [];
+    if (x.over > 0.004) tags.push({ t: money(x.over) + (x.over < Math.abs(num(t.amt)) - 0.004 ? ' beyond the dues' : ' not from dues') + ' · a payment, not a loan', c: 'o' });
+    tags.push({ t: x.net > 0 ? 'owes you ' + money(x.net) : x.net < 0 ? 'you owe ' + money(-x.net) : 'settled', c: x.net > 0 ? 'g' : x.net < 0 ? 'rd' : '' });
+    return { icon: ICON[t.type] || ['book', 'n'], title: t.desc || typeLabel(t.type), sub: typeLabel(t.type) + (x.dA ? ' · receivable ' + (x.dA > 0 ? '+' : '') + money(x.dA) : '') + (x.dL ? ' · payable ' + (x.dL > 0 ? '+' : '') + money(x.dL) : ''),
+      tags, amount: ch ? (ch > 0 ? '+' : '−') + money(Math.abs(ch)) : money(Math.abs(num(t.amt))), tone: ch > 0 ? 'in' : ch < 0 ? 'out' : '', date: shortDate(t.date) + ' ' + String(t.date).slice(0, 4), net: x.net }; });
+  return { me: myName(), them, date: today(), recv: s.recv, pay: s.pay, net: s.net,
+    netText: s.net > 0 ? them + ' owes you (আপনার পাওনা)' : s.net < 0 ? 'You owe ' + them + ' (আপনার দেনা)' : 'Settled (মিটে গেছে)',
+    loans: s.loans.map(l => ({ name: l.name, sub: l.type === 'given' ? 'Loan you gave' : 'Loan you took', left: l.left, given: l.type === 'given' })), rows };
 }
-const dateCell = d => { const p = String(d).split('-'); return isDate(d) ? { t: +p[2] + ' ' + MON[+p[1] - 1], s: p[0], px: 13.5 } : { t: d || '' }; };
 export function docStatement(personId) {
   const d = statementData(personId); if (!d) return null;
-  return { file: 'Statement ' + d.them + ' ' + d.date, share: 'Account statement — ' + d.them + ' · as of ' + dmy(d.date) + ' · ' + d.netText, data: d,
-    intro: 'This is what ' + d.them + ' will see: what is owed each way, the open loans and every entry — written with names, so it reads the same for both of you. Your notes, accounts and categories are not in it.',
-    kicker: 'হিসাবের খাতা  ·  ACCOUNT STATEMENT', title: d.them, sub: 'Account with ' + d.me + '  ·  as of ' + dmy(d.date),
-    top: [{ type: 'boxes', a: [d.recvLabel, money(d.recv), 'pos'], b: [d.payLabel, money(d.pay), 'neg'] },
-      { type: 'banner', big: d.net ? money(Math.abs(d.net)) : 'Settled', text: d.net ? (d.net > 0 ? d.recvLabel : d.payLabel) + '  ·  overall' : 'Nothing is owed either way', tone: d.net > 0 ? 'pos' : d.net < 0 ? 'neg' : '' }]
-      .concat(d.loans.length ? [{ type: 'kv', title: 'Open loans', rows: d.loans.map(l => ({ k: l.name, ks: l.sub, v: money(l.left), vs: 'left', c: l.mine ? 'neg' : 'pos' })) }] : []),
-    table: { title: 'Statement  ·  ' + d.rows.length + (d.rows.length === 1 ? ' entry' : ' entries'), again: 'Statement', empty: 'No entries',
-      cols: [{ label: 'Date', w: 86 }, { label: 'Details', flex: 1 }, { label: 'Amount', w: 104, a: 'right' }, { label: 'Balance after', w: 150, a: 'right' }],
-      rows: d.rows.map(r => [dateCell(r.date), { t: r.title, s: r.sub }, { t: money(r.amount), mid: 1 }, { t: r.net ? money(r.bal) : '—', s: r.who, c: r.net > 0 ? 'pos' : r.net < 0 ? 'neg' : 't2', w: 700 }]) }, bottom: [] };
+  return { page: d, data: d, file: 'Statement ' + d.them + ' ' + d.date, share: d.them + ' — ' + (d.net > 0 ? d.them + ' owes ' + d.me + ' ' + money(d.net) : d.net < 0 ? d.me + ' owes ' + d.them + ' ' + money(-d.net) : 'settled') + ' · ' + dmy(d.date),
+    intro: 'The page as you see it — the balance, the open loans and the statement — without the buttons. Your notes are not in it.' };
 }
 
 // ---------------------------------------------------------------- 2. one entry: a receipt
@@ -153,13 +150,60 @@ export function render(d) {
     const cv = document.createElement('canvas'); cv.width = W * SCALE; cv.height = H * SCALE; const ctx = cv.getContext('2d'); ctx.scale(SCALE, SCALE); ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
     const T = tools(ctx); let y = 0; bl.forEach(b => { b.draw(ctx, T, y); y += b.h; }); return cv; });
 }
+// ---------------------------------------------------------------- drawing a person's page (phone-wide, like the app)
+const PW = 400, PP = 14, PIN = PW - 2 * PP, PSCALE = 3, PMAXH = 2300;        // logical px; the picture is 1200 px wide
+const K = { sf: '#FFFFFF', sa: '#F7F9FB', bd: '#E3E7EC', bl: '#EDF0F4', tx: '#0F1B2D', t2: '#5B6676', t3: '#9AA4B2', ok: '#059669', okd: '#047857', okl: '#ECFDF5', okb: '#D1FAE5', rd: '#DC2626', rl: '#FEF2F2', rb: '#FEE2E2', rdd: '#991B1B' };
+const TILE = { g: ['#ECFDF5', '#047857'], rd: ['#FEF2F2', '#DC2626'], bl: ['#EFF6FF', '#2563EB'], o: ['#FFF7E6', '#B45309'], vi: ['#F5F3FF', '#6D28D9'], n: ['#EDF0F4', '#5B6676'] };
+const TAG = { g: ['#ECFDF5', '#047857'], rd: ['#FEF2F2', '#DC2626'], o: ['#FFFBEB', '#B45309'], '': ['#EDF0F4', '#5B6676'] };
+// an icon of the app (ui.js) on the canvas: its SVG shapes are read and stroked
+function drawIcon(ctx, name, x, y, size, color) {
+  const svg = ic(name, 24), num2 = (m, k) => { const r = new RegExp('\\b' + k + '="([^"]*)"').exec(m); return r ? parseFloat(r[1]) : 0; };
+  ctx.save(); ctx.translate(x, y); ctx.scale(size / 24, size / 24); ctx.strokeStyle = color; ctx.lineWidth = 1.9; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  (svg.match(/<(path|circle|rect)\b[^>]*>/g) || []).forEach(el => {
+    if (el.indexOf('<path') === 0) { const d = /\bd="([^"]*)"/.exec(el); if (d) ctx.stroke(new Path2D(d[1])); }
+    else if (el.indexOf('<circle') === 0) { ctx.beginPath(); ctx.arc(num2(el, 'cx'), num2(el, 'cy'), num2(el, 'r'), 0, Math.PI * 2); ctx.stroke(); }
+    else { const X = num2(el, 'x'), Y = num2(el, 'y'), w = num2(el, 'width'), hh = num2(el, 'height'), r = Math.min(num2(el, 'rx'), w / 2, hh / 2); ctx.beginPath(); ctx.moveTo(X + r, Y); ctx.arcTo(X + w, Y, X + w, Y + hh, r); ctx.arcTo(X + w, Y + hh, X, Y + hh, r); ctx.arcTo(X, Y + hh, X, Y, r); ctx.arcTo(X, Y, X + w, Y, r); ctx.closePath(); ctx.stroke(); } });
+  ctx.restore();
+}
+function renderPage(d) {
+  const probe = document.createElement('canvas').getContext('2d'), M = tools(probe);
+  const tagW = t => M.width(t.t, 10.5, 600) + 12, aW = r => Math.max(100, Math.ceil(Math.max(M.width(r.amount, 14, 700), M.width(r.date, 11, 400))) + 24);
+  // a row: one line of tags when they fit beside each other, else one under the other
+  const lay = r => { const textW = PIN - 58 - aW(r) - 10, oneLine = r.tags.reduce((s, t) => s + tagW(t), 0) + 5 * (r.tags.length - 1) <= textW; return { textW, oneLine, h: 76 + (oneLine ? 0 : 21 * (r.tags.length - 1)) }; };
+  const stroke = (ctx, x, y, w, hh, r, c) => { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + hh, r); ctx.arcTo(x + w, y + hh, x, y + hh, r); ctx.arcTo(x, y + hh, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); ctx.strokeStyle = c; ctx.lineWidth = 1; ctx.stroke(); };
+  const tile = (ctx, T, x, y, icon) => { const c = TILE[icon[1]] || TILE.n; T.box(x, y, 38, 38, 12, c[0]); drawIcon(ctx, icon[0], x + 9.5, y + 9.5, 19, c[1]); };
+  const head = first => ({ h: 56, draw: (ctx, T, y) => { T.text(d.them, PP + 2, y + 35, { px: 17, w: 700, max: PIN - 110 }); T.text(first ? dmy(d.date) : 'continued', PW - PP - 2, y + 34, { px: 12, c: K.t2, a: 'right' }); ctx.fillStyle = K.bd; ctx.fillRect(0, y + 55, PW, 1); } });
+  const top = [{ h: 12 + 62, draw: (ctx, T, y) => { const w = (PIN - 10) / 2; y += 12; [['Receivable (পাওনা)', money(d.recv), K.ok, PP], ['Payable (দেনা)', money(d.pay), K.rd, PP + w + 10]].forEach(k => { T.box(k[3], y, w, 62, 14, K.sa); T.text(k[0], k[3] + 14, y + 24, { px: 11.5, w: 600, c: K.t2, max: w - 28 }); T.text(k[1], k[3] + 14, y + 48, { px: 18, w: 700, c: k[2], max: w - 28 }); }); } },
+    { h: 12 + 68, draw: (ctx, T, y) => { const up = d.net >= 0; y += 12; T.box(PP, y, PIN, 68, 10, up ? K.okl : K.rl); stroke(ctx, PP + 0.5, y + 0.5, PIN - 1, 67, 10, up ? K.okb : K.rb);
+      T.text(money(Math.abs(d.net)), PW / 2, y + 31, { px: 20, w: 700, c: up ? K.okd : K.rdd, a: 'center' }); T.text(d.netText, PW / 2, y + 52, { px: 12.5, c: up ? K.okd : K.rdd, a: 'center', max: PIN - 24 }); } }];
+  if (d.loans.length) top.push({ h: 12 + 8 + d.loans.length * 58 + 6, draw: (ctx, T, y) => { y += 12; const hh = 8 + d.loans.length * 58 + 6; T.box(PP, y, PIN, hh, 16, K.sf); stroke(ctx, PP + 0.5, y + 0.5, PIN - 1, hh - 1, 16, K.bd);
+    d.loans.forEach((l, i) => { const yy = y + 8 + i * 58, amt = money(l.left), w = Math.max(M.width(amt, 14, 700), 24); if (i) { ctx.fillStyle = K.bl; ctx.fillRect(PP + 14, yy, PIN - 28, 1); }
+      tile(ctx, T, PP + 14, yy + 10, ['loan', 'vi']); T.text(l.name, PP + 63, yy + 26, { px: 14, w: 600, max: PIN - 63 - 14 - w - 12 }); T.text(l.sub, PP + 63, yy + 43, { px: 11.5, c: K.t2, max: PIN - 63 - 14 - w - 12 });
+      T.text(amt, PW - PP - 14, yy + 26, { px: 14, w: 700, c: l.given ? K.ok : K.rd, a: 'right' }); T.text('left', PW - PP - 14, yy + 42, { px: 11, c: K.t2, a: 'right' }); }); } });
+  top.push({ h: 20 + 28, draw: (ctx, T, y) => { T.text('হিসাবের খাতা — statement (' + d.rows.length + ')', PP + 2, y + 20 + 15, { px: 14, w: 700 }); } });
+  const row = r => { const L = lay(r), aw = aW(r); return { h: L.h + 8, draw: (ctx, T, y) => { const hh = L.h, x = PP, ax = PP + PIN - aw;
+    ctx.save(); ctx.beginPath(); ctx.moveTo(x + 12, y); ctx.arcTo(x + PIN, y, x + PIN, y + hh, 12); ctx.arcTo(x + PIN, y + hh, x, y + hh, 12); ctx.arcTo(x, y + hh, x, y, 12); ctx.arcTo(x, y, x + PIN, y, 12); ctx.closePath(); ctx.clip();
+    ctx.fillStyle = K.sf; ctx.fillRect(x, y, PIN, hh); ctx.fillStyle = r.tone === 'in' ? '#F0FDF6' : r.tone === 'out' ? '#FEF5F5' : K.sa; ctx.fillRect(ax, y, aw, hh); ctx.fillStyle = K.bl; ctx.fillRect(ax, y, 1, hh); ctx.restore();
+    stroke(ctx, x + 0.5, y + 0.5, PIN - 1, hh - 1, 12, K.bl);
+    tile(ctx, T, x + 10, y + 10, r.icon); T.text(r.title, x + 58, y + 24, { px: 14, w: 600, max: L.textW }); T.text(r.sub, x + 58, y + 41, { px: 11.5, c: K.t2, max: L.textW });
+    let tx = x + 58, ty = y + 50; r.tags.forEach(t => { const c = TAG[t.c] || TAG[''], w = Math.min(tagW(t), L.textW); T.box(tx, ty, w, 17, 6, c[0]); T.text(t.t, tx + 6, ty + 12.5, { px: 10.5, w: 600, c: c[1], max: w - 12 }); if (L.oneLine) tx += w + 5; else ty += 21; });
+    T.text(r.amount, x + PIN - 12, y + hh / 2 - 1, { px: 14, w: 700, c: r.tone === 'in' ? K.ok : r.tone === 'out' ? K.rd : K.t2, a: 'right' }); T.text(r.date, x + PIN - 12, y + hh / 2 + 15, { px: 11, c: K.t3, a: 'right' }); } }; };
+  const empty = { h: 60, draw: (ctx, T, y) => { T.text('No entries with ' + d.them, PW / 2, y + 30, { px: 13, c: K.t3, a: 'center', max: PIN }); } };
+  const foot = (page, pages) => ({ h: 44, draw: (ctx, T, y) => { T.text('Shared by ' + d.me + '  ·  Daily Hishab' + (pages > 1 ? '  ·  page ' + page + ' of ' + pages : ''), PW / 2, y + 24, { px: 11, c: K.t3, a: 'center', max: PIN }); } });
+  // the rows go on as many pictures as they need
+  const all = d.rows.length ? d.rows.map(row) : [empty], pages = [[]]; let used = 56 + top.reduce((s, b) => s + b.h, 0) + 44;
+  all.forEach(b => { if (used + b.h > PMAXH && pages[pages.length - 1].length) { pages.push([]); used = 56 + 16 + 44; } pages[pages.length - 1].push(b); used += b.h; });
+  return pages.map((pr, k) => { const bl = [head(k === 0)].concat(k === 0 ? top : [{ h: 16, draw: () => {} }], pr, [foot(k + 1, pages.length)]), H = Math.ceil(bl.reduce((s, b) => s + b.h, 0));
+    const cv = document.createElement('canvas'); cv.width = PW * PSCALE; cv.height = H * PSCALE; const ctx = cv.getContext('2d'); ctx.scale(PSCALE, PSCALE); ctx.fillStyle = K.sf; ctx.fillRect(0, 0, PW, H);
+    const T = tools(ctx); let y = 0; bl.forEach(b => { b.draw(ctx, T, y); y += b.h; }); return cv; });
+}
 const toBlob = cv => new Promise((res, rej) => cv.toBlob(b => (b ? res(b) : rej(new Error('Could not make the picture'))), 'image/png'));
 const safe = s => String(s).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'picture';
 // The pictures of a document as files, ready to share or save.
 export async function docFiles(d) {
   if (!d) throw new Error('It no longer exists');
   if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch (e) { /* draw with what there is */ } }
-  const cvs = render(d), files = [];
+  const cvs = d.page ? renderPage(d.page) : render(d), files = [];
   for (let i = 0; i < cvs.length; i++) files.push(new File([await toBlob(cvs[i])], safe(d.file) + (cvs.length > 1 ? ' (' + (i + 1) + ')' : '') + '.png', { type: 'image/png' }));
   return files;
 }

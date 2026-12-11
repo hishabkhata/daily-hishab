@@ -11,7 +11,7 @@ import './share.js';                       // the Share button of a person's pag
 export const nm = (coll, id) => { const r = S.B[coll][id]; return r && !r.d ? r.name : id ? '(deleted)' : ''; };
 // entry type → icon and its colour
 // (a payment and a loan never share an icon: a payment is a note with an arrow, a loan is a coin handed over, its repayment a turning arrow)
-const ICON = { income: ['in', 'g'], expense: ['out', 'rd'], credit_purchase: ['later', 'o'], transfer: ['swap', 'bl'], loan_given: ['loan', 'vi'], loan_received: ['loan', 'vi'], loan_repay_received: ['retin', 'vi'], loan_repay_paid: ['retout', 'vi'], add_receivable: ['owed', 'n'], add_payable: ['owe', 'n'],
+export const ICON = { income: ['in', 'g'], expense: ['out', 'rd'], credit_purchase: ['later', 'o'], transfer: ['swap', 'bl'], loan_given: ['loan', 'vi'], loan_received: ['loan', 'vi'], loan_repay_received: ['retin', 'vi'], loan_repay_paid: ['retout', 'vi'], add_receivable: ['owed', 'n'], add_payable: ['owe', 'n'],
   receive_payment: ['recv', 'g'], make_payment: ['pay', 'o'], advance_payment: ['adv', 'o'], pay_bill: ['bill', 'o'], new_investment: ['trend', 'bl'], profit_received: ['coins', 'g'], capital_withdrawal: ['trend', 'o'], new_deposit: ['safe', 'bl'], deposit_withdrawal: ['safe', 'g'], new_fdr: ['lock', 'bl'], fdr_interest: ['pct', 'g'],
   adjustment: ['sliders', 'n'], opening_balance: ['flag', 'n'], settlement: ['swap', 'n'] };
 const ACC_ICON = { cash: 'cash', bank: 'bank', mfs: 'phone', wallet: 'globe', cc: 'card' }, ACC_KIND = { cash: 'Cash', bank: 'Bank', mfs: 'Mobile banking', wallet: 'Wallet', cc: 'Credit card' };
