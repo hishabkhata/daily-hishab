@@ -46,7 +46,7 @@ t({ type: 'pay_bill', date: '2026-08-14', amount: 1500, acc: acc('bKash'), cat: 
 t({ type: 'profit_received', date: '2026-08-15', amount: 700, acc: acc('Cash'), inv: id('inv', 'Shop') });
 t({ type: 'new_investment', date: '2026-08-16', amount: 10000, acc: acc('Cash'), inv: id('inv', 'Shop') });
 t({ type: 'capital_withdrawal', date: '2026-08-17', amount: 3000, acc: acc('Cash'), inv: id('inv', 'Shop') });
-ok(A.updateMaster('inv', id('inv', 'Shop'), { value: 64000 }));
+ok(A.updateMaster('inv', id('inv', 'Shop'), { value: 64000 }));          // the old app let a valuation be typed here; the new one takes amounts from entries only (checked below)
 t({ type: 'adjustment', date: '2026-08-18', amount: -50, acc: acc('Cash') });
 const tr = o => ok(A.addTransfer(o));
 tr({ date: '2026-08-20', from: acc('Payoneer'), to: acc('Cash'), amount: 200, rate: 118, fee: 2 });
@@ -103,10 +103,10 @@ test('…and so do people, projects, investments, loans, deposits and FDR', () =
   fx.sheets.People.forEach(p => { near(D.ppl[ppl(p.Name)].recv, p.Receivable, p.Name + ' receivable'); near(D.ppl[ppl(p.Name)].pay, p.Payable, p.Name + ' payable'); });
   // (the $1 fee of the "Website" shopping checkout now carries the project, as every other fee does: +121 on that project)
   fx.sheets.Projects.forEach(p => { near(D.prj[id('prj', p.Name)].inc, p.Income, p.Name + ' income'); near(D.prj[id('prj', p.Name)].exp, p.Expense + (p.Name === 'Website' ? 121 : 0), p.Name + ' expense'); });
-  const v = fx.sheets.Investments[0], iv = id('inv', 'Shop'); near(D.inv[iv].cap, v.Capital, 'capital'); near(D.inv[iv].cap + B.inv[iv].gain, v.CurrentValue, 'valuation'); near(D.inv[iv].profit, v.ProfitReceived, 'profit');
+  const v = fx.sheets.Investments[0], iv = id('inv', 'Shop'); near(D.inv[iv].cap, v.Capital, 'capital'); assert.equal(B.inv[iv].gain, 0, 'a typed valuation (৳' + v.CurrentValue + ' in the old app) is not taken: an investment\'s amount comes from its entries'); near(D.inv[iv].profit, v.ProfitReceived, 'profit');
   [[l1, 'L1'], [l2, 'L2'], [l3, 'L3']].forEach(([lid, n]) => { const o = fx.sheets.Loans.find(x => x.Name === n); near(D.loan[lid].paid, o.Paid, n); assert.equal(D.loan[lid].status, o.Status); });
   assert.equal(D.dep[dep].status, 'Withdrawn'); assert.equal(D.dep[dep].principal, 0); near(D.fdr[fdr].interest, 300, 'FDR interest');
-  near(balances(B, D).netWorth, fx.client.balances.netWorth, 'net worth');
+  near(balances(B, D).netWorth, fx.client.balances.netWorth - (v.CurrentValue - v.Capital), 'net worth (the old figure less the valuation that was typed there)');
 });
 test('the same number of live entries as the old app made', () => {
   assert.equal(list('tx').filter(isLive).length, fx.sheets.Transactions.filter(x => x.Status !== 'Reversed' && x.Status !== 'EditInternal').length);
