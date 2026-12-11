@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { openStore, S, getD, list } from '../docs/js/store.js';
 import * as A from '../docs/js/actions.js';
 import { setToday } from '../docs/js/util.js';
-import { expenseRows, balances, isLive, periodSummary } from '../docs/js/ledger.js';
+import { expenseRows, balances, isLive, periodSummary, owed, standing, duesByProject, projectTotals } from '../docs/js/ledger.js';
 import { cardOverview } from '../docs/js/cards.js';
 
 const fx = JSON.parse(fs.readFileSync(new URL('./fixtures/v3-book.json', import.meta.url)));
@@ -173,14 +173,175 @@ test('NEW · payments are expenses too — and a বাকি that is paid later
   e({ type: 'add_payable', date: d(6), amount: 800, person: desco });                                                                  // a bill received, no cash
   const pay2 = e({ type: 'make_payment', date: d(7), amount: 800, acc: Cash, person: desco });                                         // …paid
   ok(A.addLoan({ name: 'Hand loan', type: 'received', person: lender, amount: 5000, acc: Cash, date: d(8) }));
-  const pay3 = e({ type: 'make_payment', date: d(9), amount: 1000, acc: Cash, person: lender });                                       // giving borrowed money back
+  const loan = S.B.tx[lastTx(x => x.type === 'loan_received').id].link, nw0 = balances(S.B, getD()).netWorth;
+  const pay3 = e({ type: 'make_payment', date: d(9), amount: 1000, acc: Cash, person: lender });                                       // a payment to the lender — NOT a loan repayment
   const adv = e({ type: 'advance_payment', date: d(10), amount: 700, acc: Cash, person: shop });
   e({ type: 'pay_bill', date: d(11), amount: 400, acc: Cash, cat: cat('Utilities'), prj: id('prj', 'Interior') });                     // a project's bill
   const D3 = getD(), f = d(1), t = d(31), full = expenseRows(S.B, D3, f, t, {}), cash = expenseRows(S.B, D3, f, t, { credit: false, card: false });
   const amt = (rows, i) => (rows.find(x => x.t.id === i) || { amount: 0 }).amount;
-  assert.deepEqual([bill, buy, pay1, pay2, pay3, adv].map(i => amt(full, i)), [1500, 3000, 500, 800, 0, 700], 'box ticked');
-  assert.deepEqual([bill, buy, pay1, pay2, pay3, adv].map(i => amt(cash, i)), [1500, 1000, 2500, 800, 0, 700], 'box unticked (only what was paid)');
-  assert.equal(tot(full), 6500); assert.equal(tot(cash), 6500, 'once every বাকি is paid, both ways of counting give the same total');
-  const p = periodSummary(S.B, D3, f, t); assert.equal(p.exp, 6500, 'the Dashboard shows the same expense'); assert.equal(p.payExp, 3500);
-  assert.equal(p.prj, -400, 'the project\'s ৳400 bill is that project\'s loss, not an expense'); assert.equal(p.net, -6900);
+  assert.deepEqual([bill, buy, pay1, pay2, pay3, adv].map(i => amt(full, i)), [1500, 3000, 500, 800, 1000, 700], 'box ticked');
+  assert.deepEqual([bill, buy, pay1, pay2, pay3, adv].map(i => amt(cash, i)), [1500, 1000, 2500, 800, 1000, 700], 'box unticked (only what was paid)');
+  assert.equal(tot(full), 7500); assert.equal(tot(cash), 7500, 'once every বাকি is paid, both ways of counting give the same total');
+  const p = periodSummary(S.B, D3, f, t); assert.equal(p.exp, 7500, 'the Dashboard shows the same expense'); assert.equal(p.payExp, 4500);
+  assert.equal(p.prj, -400, 'the project\'s ৳400 bill is that project\'s loss, not an expense'); assert.equal(p.net, -7900);
+  // FIXED · a payment is not a loan repayment: the ৳1,000 paid to the lender is a payment (an expense); the loan is still ৳5,000
+  assert.equal(D3.loan[loan].paid, 0); assert.equal(D3.loan[loan].status, 'Active');
+  const o = owed(D3.ppl[lender]); assert.deepEqual([o.payLoan, o.payDue, o.overPaid, o.liab, o.pay, o.recv, o.net], [5000, 0, 1000, 5000, 5000, 0, -5000], 'the loan stays ৳5,000; the ৳1,000 is a payment — the lender does not owe it back (a payment is not a loan) credit beside it');
+  // (pay3 came first, then the ৳700 advance: net worth fell by both — the loan was not made smaller by the payment)
+  near(balances(S.B, D3).netWorth, nw0 - 1000 - 700 - 400, 'net worth falls by what was paid: the payable did not shrink');
+  assert.equal(p.pay, 1500 + 2500 + 800 + 1000 + 400, 'Dashboard “Paid” = Make Payment + Pay Bill'); assert.equal(p.rec, 0);
+  // the loan is lowered by its own repayment, which is neither a payment nor an expense
+  ok(A.repayLoan(loan, { amount: 2000, acc: Cash, date: d(12) }));
+  const D4 = getD(), p4 = periodSummary(S.B, D4, f, t); assert.equal(p4.exp, 7500); assert.equal(p4.pay, p.pay, 'a loan repayment is not in “Paid”');
+  assert.equal(D4.loan[loan].paid, 2000); assert.equal(owed(D4.ppl[lender]).payLoan, 3000); assert.equal(standing(S.B, D4, lender).loans[0].left, 3000);
+  // net settlement: dues against dues only — never against a loan
+  assert.match(A.settleNet(lender).error, /loan is not netted/);
+});
+
+test('FIXED · a payment received is not a loan repayment either; a settlement nets dues against dues only', () => {
+  const P = n => ok(A.addPerson({ name: n })).id, d = n => '2032-01-' + String(n).padStart(2, '0'), Cash = acc('Cash'), e = o => ok(A.addEntry(o)).id;
+  const b = P('Borrower'), b0 = balances(S.B, getD());
+  const loan = ok(A.addLoan({ name: 'To Borrower', type: 'given', person: b, amount: 4000, acc: Cash, date: d(1) })).id;
+  e({ type: 'add_receivable', date: d(2), amount: 600, person: b });                         // a due: ৳600
+  e({ type: 'receive_payment', date: d(3), amount: 1000, acc: Cash, person: b });             // pays ৳1,000: clears the due, ৳400 more
+  let D = getD(), o = owed(D.ppl[b]);
+  assert.deepEqual([o.recvDue, o.recvLoan, o.overRecv, o.asset, o.net], [0, 4000, 400, 4000, 4000], 'the loan is still ৳4,000 owed to you; the ৳400 extra is a payment received, not money you owe back');
+  assert.equal(D.loan[loan].paid, 0); near(balances(S.B, D).rec - b0.rec, 4000, 'Receivable in the balance sheet keeps the whole loan');
+  assert.equal(D.ppl[b].recv, 3600, 'the plain total (what the old app kept) is unchanged, so imports still compare');
+  // dues both ways → net settle takes the smaller of the DUES, the loan is left alone
+  e({ type: 'add_receivable', date: d(4), amount: 900, person: b }); e({ type: 'add_payable', date: d(5), amount: 300, person: b });
+  o = owed(getD().ppl[b]); assert.deepEqual([o.recvDue, o.payDue], [500, 300]);
+  assert.equal(ok(A.settleNet(b)).amount, 300);
+  o = owed(getD().ppl[b]); assert.deepEqual([o.recvDue, o.payDue, o.recvLoan, o.net], [200, 0, 4000, 4200]);
+  // a settlement of an older version that went into a loan still counts as it did then (no balance jumps)
+  assert.deepEqual((x => [x.recvDue, x.recvLoan, x.payDue, x.asset, x.liab])(owed({ recv: 3000, pay: 0, lrecv: 4000, lpay: 0, stl: 1000 })), [0, 3000, 0, 3000, 0]);
+});
+
+test('NEW · every entry can be edited — transfers, loans, repayments, deposits, FDR, settlements — and its type changed', () => {
+  const d = n => '2033-02-' + String(n).padStart(2, '0'), Cash = acc('Cash'), Bank = acc('City Bank'), bK = acc('bKash'), bal = a => getD().acc[a], P = n => ok(A.addPerson({ name: n })).id;
+  const ed = (i, o) => A.editEntry(i, Object.assign({ reason: 'test' }, o));
+  ok(A.addEntry({ type: 'opening_balance', date: d(1), amount: 90000, acc: Cash }));
+  // --- a transfer: amount, accounts, fee, date
+  const c0 = bal(Cash), k0 = bal(Bank), m0 = bal(bK);
+  const tr = ok(A.addTransfer({ date: d(2), from: Cash, to: Bank, amount: 1000, fee: 10 })).id;
+  near(bal(Cash), c0 - 1010, 'cash'); near(bal(Bank), k0 + 1000, 'bank');
+  ok(ed(tr, { type: 'transfer', date: d(3), from: Cash, to: bK, amount: 1500, fee: 0, desc: 'to bKash' }));
+  near(bal(Cash), c0 - 1500, 'the old transfer and its fee are gone'); near(bal(Bank), k0, 'the first account is as before'); near(bal(bK), m0 + 1500, 'the new account has it');
+  let t = S.B.tx[tr]; assert.equal(t.type, 'transfer'); assert.equal(t.to, bK); assert.equal(t.date, d(3)); assert.equal(t.edited, 1); assert.equal(t.hist.length, 1); assert.equal(t.hist[0].prev.amt, -1000);
+  assert.ok(!isLive(S.B.tx['F' + tr]), 'its fee was removed with the edit');
+  // a $ transfer edited without touching the money keeps exactly what arrived
+  const usd = ok(A.addTransfer({ date: d(3), from: acc('PayPal'), to: Bank, amount: 10, rate: 118, recv: 1175 })).id; assert.equal(S.B.tx[usd].recv, 1175);
+  ok(ed(usd, { type: 'transfer', date: d(4), from: acc('PayPal'), to: Bank, amount: 10, rate: 118, recv: 1175, note: 'checked' })); assert.equal(S.B.tx[usd].recv, 1175); assert.equal(S.B.tx[usd].note, 'checked');
+  // --- the type itself: transfer → expense → income → transfer, the same entry all along
+  ok(ed(tr, { type: 'expense', date: d(3), amount: 1500, acc: Cash, cat: cat('Food') })); near(bal(bK), m0, 'no longer a transfer'); near(bal(Cash), c0 - 1500, 'an expense now');
+  assert.equal(S.B.tx[tr].type, 'expense'); assert.equal(S.B.tx[tr].to, undefined); assert.equal(S.B.tx[tr].hist.length, 2); assert.equal(S.B.tx[tr].hist[1].prev.type, 'transfer');
+  ok(ed(tr, { type: 'income', date: d(3), amount: 1500, acc: Cash, cat: cat('Salary', 'income') })); near(bal(Cash), c0 + 1500, 'an income now');
+  ok(ed(tr, { type: 'transfer', date: d(3), from: Cash, to: bK, amount: 200 })); near(bal(Cash), c0 - 200, 'a transfer again'); near(bal(bK), m0 + 200, 'bKash');
+  // --- a loan: its entry and its record are changed together
+  const who = P('Edit Friend'), who2 = P('Edit Friend 2');
+  const ln = ok(A.addLoan({ name: 'Car loan', type: 'given', person: who, amount: 6000, acc: Cash, date: d(5) })).id, lt = lastTx(x => x.link === ln).id, c1 = bal(Cash);
+  ok(A.repayLoan(ln, { amount: 2500, acc: Cash, date: d(6) })); const rp = lastTx(x => x.type === 'loan_repay_received' && x.link === ln).id;
+  assert.match(ed(lt, { type: 'loan_given', name: 'Car loan', amount: 2000, person: who, acc: Cash, date: d(5) }).error, /already repaid/);
+  assert.match(ed(lt, { type: 'loan_received', name: 'Car loan', amount: 6000, person: who, acc: Cash, date: d(5) }).error, /has repayments/);
+  assert.match(ed(lt, { type: 'expense', amount: 6000, acc: Cash, date: d(5), cat: cat('Food') }).error, /Reverse it first, or keep the type/);
+  ok(ed(lt, { type: 'loan_given', name: 'Car loan (Sumon)', amount: 7000, person: who2, acc: Cash, date: d(5), due: '2033-12-31', srate: 5, note: 'n1' }));
+  let L = S.B.loan[ln]; assert.deepEqual([L.name, L.amount, L.person, L.due, L.rate, L.type], ['Car loan (Sumon)', 7000, who2, '2033-12-31', 5, 'given']);
+  near(bal(Cash), c1 - 1000 + 2500, 'the extra ৳1,000 left the account'); assert.equal(S.B.tx[lt].desc, 'Loan Given: Car loan (Sumon)'); assert.equal(S.B.tx[lt].note, 'n1', 'notes are kept on a loan entry');
+  assert.equal(S.B.tx[rp].person, who2, 'its repayment follows the loan to the new person'); assert.equal(getD().ppl[who].recv, 0); assert.equal(owed(getD().ppl[who2]).recvLoan, 4500);
+  // --- a repayment: checked against the loan with its own old amount left out
+  assert.match(ed(rp, { type: 'loan_repay_received', link: ln, amount: 7001, acc: Cash, date: d(6) }).error, /exceeds the remaining 7000/);
+  ok(ed(rp, { type: 'loan_repay_received', link: ln, amount: 7000, acc: Bank, date: d(7) })); assert.equal(getD().loan[ln].status, 'Settled'); assert.equal(S.B.tx[rp].acc, Bank);
+  ok(ed(rp, { type: 'loan_repay_received', link: ln, amount: 3000, acc: Bank, date: d(7) })); assert.equal(getD().loan[ln].status, 'Active', 'a settled loan can be opened again by editing its repayment'); assert.equal(getD().loan[ln].paid, 3000);
+  // a repayment turned into a plain payment no longer lowers the loan (a payment is not a loan repayment)
+  ok(ed(rp, { type: 'receive_payment', amount: 3000, acc: Bank, date: d(7), person: who2 })); assert.equal(getD().loan[ln].paid, 0); assert.equal(S.B.tx[rp].link, '');
+  // …and with nothing hanging on the loan, its entry can become another type: the loan record goes with it
+  ok(ed(lt, { type: 'expense', amount: 7000, acc: Cash, date: d(5), cat: cat('Food') })); assert.ok(!S.B.loan[ln] || S.B.loan[ln].d, 'the loan is removed'); assert.equal(S.B.tx[lt].link, ''); assert.equal(S.B.tx[lt].type, 'expense');
+  // and an expense can become a loan: a new loan record is opened for it
+  ok(ed(lt, { type: 'loan_received', name: 'From friend', amount: 800, person: who, acc: Cash, date: d(5) }));
+  const ln2 = S.B.tx[lt].link; assert.equal(S.B.loan[ln2].type, 'received'); assert.equal(S.B.loan[ln2].amount, 800); assert.equal(getD().loan[ln2].status, 'Active'); assert.equal(S.B.tx[lt].amt, 800);
+  // --- a deposit and an FDR
+  const dp = ok(A.addSaving('dep', { name: 'DPS', principal: 5000, acc: Bank, bank: 'City', rate: 7, opened: d(8) })).id, dt = lastTx(x => x.link === dp).id, k1 = bal(Bank);
+  ok(ed(dt, { type: 'new_deposit', name: 'DPS — City', amount: 6500, acc: Bank, bank: 'City Bank', srate: 8, date: d(9), maturity: '2035-02-09' }));
+  assert.deepEqual((r => [r.name, r.principal, r.bank, r.rate, r.opened, r.maturity])(S.B.dep[dp]), ['DPS — City', 6500, 'City Bank', 8, d(9), '2035-02-09']); assert.equal(getD().dep[dp].principal, 6500); near(bal(Bank), k1 - 1500, 'bank');
+  ok(A.withdrawSaving(dp, { amount: 7000, acc: Bank, date: d(20) })); const wd = lastTx(x => x.type === 'deposit_withdrawal' && x.link === dp).id; assert.equal(getD().dep[dp].status, 'Withdrawn');
+  ok(ed(wd, { type: 'deposit_withdrawal', link: dp, amount: 7200, acc: Cash, date: d(21) })); assert.equal(S.B.tx[wd].amt, 7200); assert.equal(S.B.tx[wd].principal, 6500); assert.equal(S.B.tx[wd].acc, Cash); assert.equal(getD().dep[dp].status, 'Withdrawn');
+  ok(ed(dt, { type: 'new_deposit', name: 'DPS — City', amount: 6000, acc: Bank, date: d(9) })); assert.equal(S.B.tx[wd].principal, 6000, 'the withdrawal follows the new principal');
+  assert.match(ed(dt, { type: 'new_fdr', name: 'DPS — City', amount: 6000, acc: Bank, date: d(9) }).error, /keep the type/);
+  const fd = ok(A.addSaving('fdr', { name: 'FDR 1', principal: 20000, acc: Bank, opened: d(10) })).id, ft = lastTx(x => x.link === fd).id;
+  ok(A.fdrInterest(fd, { amount: 300, acc: Bank, date: d(11) })); const fi = lastTx(x => x.type === 'fdr_interest' && x.link === fd).id;
+  ok(ed(fi, { type: 'fdr_interest', link: fd, amount: 450, acc: Cash, date: d(12) })); assert.equal(getD().fdr[fd].interest, 450);
+  ok(A.reverseEntry(fi)); ok(ed(ft, { type: 'new_deposit', name: 'Now a deposit', amount: 20000, acc: Bank, date: d(10) }));
+  assert.ok(S.B.fdr[fd].d, 'the FDR record is removed'); const dp2 = S.B.tx[ft].link; assert.equal(S.B.dep[dp2].name, 'Now a deposit'); assert.equal(getD().dep[dp2].principal, 20000);
+  // --- a net settlement: its amount, date and note
+  const sp = P('Settle Co'); ok(A.addEntry({ type: 'add_receivable', date: d(13), amount: 900, person: sp })); ok(A.addEntry({ type: 'add_payable', date: d(13), amount: 500, person: sp }));
+  ok(A.settleNet(sp)); const st = lastTx(x => x.type === 'settlement' && x.person === sp).id; assert.equal(S.B.tx[st].net, 500);
+  assert.match(ed(st, { type: 'settlement', amount: 501, date: d(14) }).error, /At most 500/); assert.match(ed(st, { type: 'expense', amount: 5, acc: Cash, date: d(14) }).error, /reverse it instead/);
+  ok(ed(st, { type: 'settlement', amount: 200, date: d(14), note: 'part' })); const o = owed(getD().ppl[sp]); assert.deepEqual([o.recvDue, o.payDue, S.B.tx[st].date, S.B.tx[st].note], [700, 300, d(14), 'part']);
+  // --- what stays closed: a service fee is changed through its entry; a purchase on an EMI plan keeps its amount and card
+  const fe = ok(A.addEntry({ type: 'expense', date: d(15), amount: 100, acc: bK, cat: cat('Food'), fee: 5 })).id;
+  assert.match(ed('F' + fe, { type: 'expense', amount: 9, acc: bK, date: d(15) }).error, /editing the entry it belongs to/);
+  ok(ed(fe, { type: 'expense', date: d(15), amount: 100, acc: bK, cat: cat('Food'), fee: 8 })); assert.equal(S.B.tx['F' + fe].amt, -8);
+  const plan = list('emi').find(x => (x.st || 'Active') === 'Active' && isLive(S.B.tx[(x.txns || [])[0]])); assert.ok(plan, 'an active EMI plan from the scenario above'); { const pt = S.B.tx[plan.txns[0]];
+    assert.match(ed(pt.id, { type: 'expense', date: pt.date, amount: Math.abs(pt.amt) + 1, acc: pt.acc, cat: pt.cat }).error, /EMI plan/);
+    ok(ed(pt.id, { type: 'expense', date: pt.date, amount: Math.abs(pt.amt), acc: pt.acc, cat: pt.cat, desc: 'renamed', note: 'ok' })); assert.equal(S.B.tx[pt.id].desc, 'renamed'); }
+  // one door for the form: any type through saveEntry
+  const s1 = ok(A.saveEntry({ type: 'loan_given', name: 'Via form', amount: 50, person: who, acc: Cash, date: d(16), desc: '', note: 'kept', ref: 'R1' })); assert.equal(S.B.loan[s1.link].amount, 50); assert.equal(S.B.tx[s1.id].ref, 'R1');
+  assert.equal(ok(A.saveEntry({ type: 'transfer', from: Cash, to: bK, amount: 5, date: d(16) })).id.slice(0, 3), 'TRF');
+});
+
+test('NEW · a payment is not a loan: paying someone for work does not make them owe you, and every page shows the same figure', () => {
+  const P = n => ok(A.addPerson({ name: n })).id, d = n => '2034-05-' + String(n).padStart(2, '0'), Cash = acc('Cash'), e = o => ok(A.addEntry(o)).id;
+  const exp = () => expenseRows(S.B, getD(), d(1), d(31), {}).reduce((a, x) => a + x.amount, 0), b0 = balances(S.B, getD());
+  // 1. nothing owed either way: ৳500 paid for work with Make Payment
+  const w = P('Worker'); e({ type: 'make_payment', date: d(1), amount: 500, acc: Cash, person: w });
+  let o = owed(getD().ppl[w]); assert.deepEqual([o.recv, o.pay, o.net], [0, 0, 0], 'the worker does not owe the ৳500 back'); assert.equal(exp(), 500, 'it is an expense');
+  // 2. the worker owes YOU (a loan you gave, ৳5,000) and you pay him ৳800 for his work: he still owes ৳5,000 — not ৳5,800
+  const w2 = P('Worker with a loan'); ok(A.addLoan({ name: 'Advance to worker', type: 'given', person: w2, amount: 5000, acc: Cash, date: d(2) }));
+  e({ type: 'make_payment', date: d(3), amount: 800, acc: Cash, person: w2, desc: 'Paint work' });
+  o = owed(getD().ppl[w2]); assert.deepEqual([o.recv, o.pay, o.net, o.recvLoan], [5000, 0, 5000, 5000], 'the payment is not added to what he owes (it used to show ৳5,800)'); assert.equal(exp(), 1300);
+  assert.deepEqual([getD().ppl[w2].recv, getD().ppl[w2].pay], [5000, -800], 'the plain totals are kept as they were, for comparing with an old book');
+  // 3. you owe the worker ৳2,000 (a purchase on credit); new work is entered as an EXPENSE with him: the due stays
+  const w3 = P('Worker you owe'); e({ type: 'credit_purchase', date: d(4), amount: 2000, person: w3, paid: 0, cat: cat('Shopping') });
+  e({ type: 'expense', date: d(5), amount: 700, acc: Cash, person: w3, cat: cat('Household'), desc: 'Repair work' });
+  o = owed(getD().ppl[w3]); assert.deepEqual([o.payDue, o.pay, o.net], [2000, 2000, -2000], 'an expense with the person leaves the ৳2,000 due as it is'); assert.equal(exp(), 1300 + 2000 + 700);
+  // the balance sheet says the same as the three people
+  const b1 = balances(S.B, getD()); near(b1.pay - b0.pay, 2000, 'Payable'); near(b1.rec - b0.rec, 5000, 'Receivable');
+});
+
+test('NEW · Allocate: one payment of ৳5,000 to someone owed ৳2,000 on credit and a ৳1,000 loan — the user says where it goes', () => {
+  const P = n => ok(A.addPerson({ name: n })).id, d = n => '2035-06-' + String(n).padStart(2, '0'), Cash = acc('Cash'), Sh = cat('Shopping');
+  const exp = () => expenseRows(S.B, getD(), d(1), d(30), {}).reduce((a, x) => a + x.amount, 0), paidOnly = () => expenseRows(S.B, getD(), d(1), d(30), { credit: false, card: false }).reduce((a, x) => a + x.amount, 0);
+  const mk = n => { const p = P(n); ok(A.addEntry({ type: 'credit_purchase', date: d(1), amount: 2000, person: p, paid: 0, cat: Sh })); return [p, ok(A.addLoan({ name: 'Loan ' + n, type: 'received', person: p, amount: 1000, acc: Cash, date: d(2) })).id]; };
+  // not allocated: a plain Make Payment of ৳5,000 — the dues are cleared, the rest is a payment, the loan is NOT repaid
+  const [a] = mk('Plain'); ok(A.addEntry({ type: 'make_payment', date: d(3), amount: 5000, acc: Cash, person: a }));
+  let o = owed(getD().ppl[a]); assert.deepEqual([o.payDue, o.payLoan, o.pay, o.recv], [0, 1000, 1000, 0]); assert.equal(exp(), 2000 + 3000);
+  // allocated: ৳2,000 to the dues, ৳1,000 to the loan, ৳2,000 for new work
+  const [b, loan] = mk('Split'), c0 = getD().acc[Cash], e0 = exp(), p0 = paidOnly();
+  const base = { date: d(4), acc: Cash, person: b, cat: Sh, desc: 'All in one', ref: 'R9' };
+  const r = ok(A.saveParts([Object.assign({ type: 'make_payment', amount: 2000, fee: 10 }, base), { type: 'loan_repay_paid', link: loan, amount: 1000, acc: Cash, date: d(4), desc: 'All in one', ref: 'R9' }, Object.assign({ type: 'expense', amount: 2000 }, base)]));
+  assert.equal(r.ids.length, 3); assert.ok(r.grp); assert.ok(r.ids.every(i => S.B.tx[i].grp === r.grp && S.B.tx[i].ref === 'R9'));
+  o = owed(getD().ppl[b]); assert.deepEqual([o.payDue, o.payLoan, o.pay, o.net], [0, 0, 0, 0], 'nothing is owed any more'); assert.equal(getD().loan[loan].status, 'Settled');
+  near(getD().acc[Cash], c0 - 5000 - 10, 'cash: the payment and its one fee'); assert.equal(exp() - e0, 2000 + 10, 'expense rises by the new work and the fee only — the বাকি was counted when it was bought, and a loan repayment is not an expense');
+  assert.equal(paidOnly() - p0, 2000 + 2000 + 10, 'paid-only view: the ৳2,000 that cleared the বাকি, the new work, the fee');
+  // every part is checked before anything is saved: one wrong part saves nothing
+  const [c, loan2] = mk('Bad'), n0 = list('tx').length;
+  assert.match(A.saveParts([{ type: 'make_payment', amount: 500, date: d(5), acc: Cash, person: c }, { type: 'loan_repay_paid', link: loan2, amount: 1500, acc: Cash, date: d(5) }]).error, /exceeds the remaining 1000/); assert.equal(list('tx').length, n0);
+  // a part stays in its payment when it is edited
+  ok(A.editEntry(r.ids[2], Object.assign({ type: 'expense', amount: 1800, reason: 'less work' }, base))); assert.equal(S.B.tx[r.ids[2]].grp, r.grp);
+});
+
+test('NEW · Allocate and projects: each due is paid for its own project, the rest can be a project expense — nothing is counted twice', () => {
+  const P = n => ok(A.addPerson({ name: n })).id, d = n => '2036-07-' + String(n).padStart(2, '0'), Cash = acc('Cash'), pj = ok(A.addProject({ name: 'Allocate project' })).id, PEc = cat('Project Expense'), Sh = cat('Shopping');
+  const cost = () => (projectTotals(S.B, getD(), d(1), d(31))[pj] || { cost: 0 }).cost, own = () => expenseRows(S.B, getD(), d(1), d(31), {}).reduce((a, x) => a + x.amount, 0);
+  const m = P('Mason'); ok(A.addEntry({ type: 'credit_purchase', date: d(1), amount: 2000, person: m, paid: 0, cat: PEc, prj: pj })); ok(A.addEntry({ type: 'credit_purchase', date: d(2), amount: 500, person: m, paid: 0, cat: Sh }));
+  assert.deepEqual(duesByProject(S.B, getD(), m).pay, { [pj]: 2000, '': 500 }, 'the dues are known by project'); assert.equal(cost(), 2000); assert.equal(own(), 500);
+  // ৳4,000 paid: ৳2,000 to the project's due, ৳500 to the own due, ৳1,500 new work for the project
+  const base = { date: d(3), acc: Cash, person: m, desc: 'Mason' };
+  ok(A.saveParts([Object.assign({ type: 'make_payment', amount: 2000, prj: pj, cat: PEc }, base), Object.assign({ type: 'make_payment', amount: 500, prj: '', cat: Sh }, base), Object.assign({ type: 'expense', amount: 1500, prj: pj, cat: PEc }, base)]));
+  assert.equal(cost(), 2000 + 1500, 'the project: its purchase + the new work — the payment of its due is not a second cost'); assert.equal(own(), 500, 'your own expense: the purchase only — its payment is not counted again');
+  assert.deepEqual(duesByProject(S.B, getD(), m).pay, { [pj]: 0, '': 0 }); assert.equal(owed(getD().ppl[m]).payDue, 0);
+  // what Allocate prevents: the same ৳2,000 project due paid with NO project on the payment is counted a second time, as your own expense
+  const m2 = P('Mason 2'); ok(A.addEntry({ type: 'credit_purchase', date: d(4), amount: 2000, person: m2, paid: 0, cat: PEc, prj: pj })); const o0 = own();
+  ok(A.addEntry({ type: 'make_payment', date: d(5), amount: 2000, acc: Cash, person: m2 })); assert.equal(own() - o0, 2000, 'a plain Make Payment must carry the project of the due (unchanged rule)');
+  assert.equal(duesByProject(S.B, getD(), m2).pay[pj], 2000, '…and the project’s due is still open in the project’s own count');
 });

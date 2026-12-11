@@ -3,6 +3,8 @@
 # as the real ones). This proves the app's own logic; it cannot prove real Google accounts — see README "Before you sell".
 # Run:  python3 tests/browser/google.py   (local server on docs/ at :8765)
 import sys, os, json, re, hashlib, time, datetime, urllib.parse
+import os as _os
+CHROME = _os.environ.get('DH_CHROME', '/usr/bin/google-chrome'); CHROME = CHROME if _os.path.exists(CHROME) else None
 from playwright.sync_api import sync_playwright
 URL = os.environ.get('DH_URL', 'http://localhost:8765/')
 SHOTS = os.environ.get('DH_SHOTS', '')
@@ -120,7 +122,7 @@ books = lambda: [f for f in G['files'].values() if f['props'].get('dh') == 'book
 backups = lambda: [f for f in G['files'].values() if f['props'].get('dh') == 'backup' and not f.get('deleted')]
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    b = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox'])
     shot = lambda pg, name: pg.screenshot(path=os.path.join(SHOTS, name + '.png')) if SHOTS else None
 
     print('== Owner, first device: sign in, start free, ads ==')

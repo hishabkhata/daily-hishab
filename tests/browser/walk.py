@@ -1,6 +1,7 @@
 # Daily Hishab — a real Chrome goes through the app like a user (device-only mode: no Google needed).
 # Run:  python3 tests/browser/walk.py   (needs: pip install playwright; a local server on docs/ at :8765)
 import sys, os, json, re
+CHROME = os.environ.get('DH_CHROME', '/usr/bin/google-chrome'); CHROME = CHROME if os.path.exists(CHROME) else None
 from playwright.sync_api import sync_playwright
 URL = os.environ.get('DH_URL', 'http://localhost:8765/')
 SHOTS = os.environ.get('DH_SHOTS', '')
@@ -15,7 +16,7 @@ def ok(c, m):
 def num(s): return float(re.sub(r'[^\d.\-−]', '', s).replace('−', '-') or 0)
 
 def run(p, width, height, mobile):
-    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    b = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox'])
     ctx = b.new_context(viewport={'width': width, 'height': height}, device_scale_factor=1, has_touch=mobile, is_mobile=mobile, accept_downloads=True, service_workers='block')
     pg = ctx.new_page()
     pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
@@ -105,10 +106,43 @@ def run(p, width, height, mobile):
     ok('bKash' in pg.inner_text('.acsel') and num(pg.inner_text('.hero .v')) == 5000, tag + ': the card can show one account: bKash ৳5,000')
     pg.reload(); pg.wait_for_selector('#app:not([hidden])'); ok('bKash' in pg.inner_text('.acsel') and pg.inner_text('.hero .v') == 'Tap for balance', tag + ': the chosen account is remembered; after reopening the balance is hidden')
     pg.click('[data-a=dashAcc]'); choose('All accounts'); ok('All accounts' in pg.inner_text('.acsel'), tag + ': and back to all accounts')
-    for qa in ['Expense', 'Income', 'Transfer', 'Payment', 'Pay Bill']:
-        pg.click('.qa .q:has-text("%s")' % qa); pg.wait_for_timeout(60); good = pg.is_visible('.layer:last-child [data-k=amount]'); pg.click('.layer:last-child .xbtn')
-        ok(good, tag + ': shortcut "%s" opens the entry form' % qa)
-    pg.click('.qa .q:has-text("All pages")'); ok(pg.locator('.menu .btn').count() == 11, tag + ': shortcut "All pages" lists the pages'); pg.click('.layer:last-child .xbtn')
+    # the shortcuts: two tabs over one card — Quick Pages at the left, Quick Entry at the far right
+    box = lambda sel: pg.locator(sel).bounding_box(); css = lambda sel, prop: pg.evaluate("([s, p]) => getComputedStyle(document.querySelector(s))[p]", [sel, prop])
+    tiles = lambda: [t.strip().replace('\n', ' ') for t in pg.locator('.qs .q').all_inner_texts()]
+    rows = lambda: len(set(round(b.bounding_box()['y']) for b in pg.locator('.qs .q').all()))
+    ok([t.strip() for t in pg.locator('.qtab').all_inner_texts()] == ['Quick Pages', 'Quick Entry'] and pg.get_attribute('#qt-pages', 'aria-selected') == 'true', tag + ': the shortcuts have two tabs — Quick Pages (open at first) and Quick Entry')
+    card, tl, tr = box('.qs .qa'), box('#qt-pages'), box('#qt-entry')
+    ok(abs(tl['x'] - card['x']) < 1 and abs(tr['x'] + tr['width'] - card['x'] - card['width']) < 1, tag + ': Quick Pages is at the left edge of the card, Quick Entry at the far right')
+    ok(abs(tl['y'] + tl['height'] - card['y']) < 1 and css('#qt-pages', 'backgroundColor') == css('.qs .qa', 'backgroundColor') and css('.qs .qa', 'borderTopLeftRadius') == '0px' and css('.qs .qa', 'borderTopRightRadius') != '0px',
+       tag + ': the open tab has the card’s background and runs into it (no gap, square corner under it)')
+    ok(css('#qt-entry', 'backgroundColor') == 'rgba(0, 0, 0, 0)', tag + ': the other tab has no background')
+    ok(tiles() == ['Accounts', 'Income', 'Expense', 'Payments', 'Debts & Credits', 'Investments', 'Reports', 'All pages'] and rows() == (2 if width < 1024 else 1), tag + ': Quick Pages shows eight tiles' + (' in two rows' if width < 1024 else ' in one row'))
+    pg.click('.qs .qm'); pg.wait_for_timeout(300)
+    ok(tiles()[7] == 'Show less' and tiles()[8:] == ['Entries', 'Shopping', 'Projects', 'Income Tax', 'Categories', 'Settings'] and pg.locator('#layers .layer').count() == 0 and rows() == (4 if width < 1024 else 2), tag + ': "All pages" shows the other pages in new rows (no list opens over the page)'); noscroll('Dashboard, all pages'); shot('05b-quick-pages-all')
+    pg.click('.qs .q:has-text("Categories")'); ok(pg.text_content('#title') == 'Categories', tag + ': a tile of the new rows opens its page'); nav('dashboard')
+    ok(len(tiles()) == 8, tag + ': back on the Dashboard the extra rows are closed again')
+    pg.click('.qs .qm'); pg.click('.qs .qm'); ok(len(tiles()) == 8 and tiles()[7] == 'All pages', tag + ': "Show less" closes them')
+    pg.click('.qs .q:has-text("Payments")'); ok(pg.text_content('#title') == 'Payments', tag + ': tile "Payments" opens the Payments page'); nav('dashboard')
+    pg.click('#qt-entry'); pg.wait_for_timeout(80); card, tr = box('.qs .qa'), box('#qt-entry')
+    ok(pg.get_attribute('#qt-entry', 'aria-selected') == 'true' and abs(tr['y'] + tr['height'] - card['y']) < 1 and css('#qt-entry', 'backgroundColor') == css('.qs .qa', 'backgroundColor') and css('.qs .qa', 'borderTopRightRadius') == '0px' and css('.qs .qa', 'borderTopLeftRadius') != '0px' and css('#qt-pages', 'backgroundColor') == 'rgba(0, 0, 0, 0)',
+       tag + ': Quick Entry opens: now that tab runs into the card')
+    ok(tiles() == ['Expense', 'Income', 'Transfer', 'Receive Payment', 'Make Payment', 'Pay Bill', 'Buy on Credit', 'All entries'] and rows() == (2 if width < 1024 else 1), tag + ': Quick Entry shows eight tiles'); shot('05c-quick-entry')
+    pg.click('.qs .qm'); pg.wait_for_timeout(300); n_all = pg.locator('.qs .q').count()
+    ok(n_all == 24 and pg.locator('#layers .layer').count() == 0, tag + ': "All entries" shows every entry type in new rows (23 types)'); noscroll('Dashboard, all entries'); shot('05d-quick-entry-all')
+    want = ['expense', 'income', 'transfer', 'receive_payment', 'make_payment', 'pay_bill', 'expense', None, 'advance_payment', 'add_receivable', 'add_payable', 'loan_given', 'loan_received', 'loan_repay_received', 'loan_repay_paid', 'new_investment', 'profit_received', 'capital_withdrawal', 'new_deposit', 'new_fdr', 'deposit_withdrawal', 'fdr_interest', 'adjustment', 'opening_balance']
+    got = []
+    for i in range(n_all):
+        if want[i] is None: got.append(None); continue
+        pg.locator('.qs .q').nth(i).click(); pg.wait_for_timeout(50); got.append(pg.input_value('.layer:last-child [data-k=type]') if pg.locator('.layer:last-child [data-k=type]').count() else '?')
+        if i == 6: got[-1] = got[-1] if pg.is_checked('.layer:last-child [data-k=credit]') else 'not on credit'
+        pg.click('.layer:last-child .xbtn')
+    ok(got == want, tag + ': every Quick Entry tile opens the entry form on its own type ("Buy on Credit" = an expense with the বাকি box ticked)')
+    pg.reload(); pg.wait_for_selector('#app:not([hidden])'); ok(pg.get_attribute('#qt-entry', 'aria-selected') == 'true' and len(tiles()) == 8, tag + ': the open tab is remembered after reopening')
+    pg.click('#qt-pages'); ok(pg.get_attribute('#qt-pages', 'aria-selected') == 'true' and tiles()[0] == 'Accounts', tag + ': and back to Quick Pages')
+    if compact:
+        pg.click('#tabs .plus'); mtxt = pg.inner_text('.menu'); pg.click('.layer:last-child .xbtn')
+        ok('Payment received' in mtxt and 'Payment made' in mtxt and 'Payment, due or loan' not in mtxt, tag + ': the + menu keeps payments and loans apart')
+        pg.click('#tabs [data-a=more]'); ok(pg.locator('.menu .btn').count() == 11, tag + ': "More" in the bottom menu still lists the pages'); pg.click('.layer:last-child .xbtn')
 
     # --- profile picture and colour
     nav('settings')
@@ -377,6 +411,103 @@ def run(p, width, height, mobile):
     nav('dashboard'); ok(abs(kpi('Expense') - (e0 + 4500)) < 0.01, tag + ': the Dashboard shows the same Expense')
     nav('payments'); pg.click('.chip[data-p=all]'); ok('Electricity bill' in pg.inner_text('#main') and 'Fan baki paid' in pg.inner_text('#main'), tag + ': both payments are still on the Payments page')
 
+    # --- build 10 · a payment is not a loan repayment
+    J = lambda code: pg.evaluate("async () => { const A = await import('./js/actions.js'), S = await import('./js/store.js'), L = await import('./js/ledger.js'), U = await import('./js/util.js'); const acc = n => S.list('acc').find(a => a.name === n).id, D = () => S.getD(); " + code + " }")
+    ids = J("const p = A.addPerson({ name: 'Lender Ali' }).id, loan = A.addLoan({ name: 'Hand loan', type: 'received', person: p, amount: 5000, acc: acc('Cash'), date: U.today() }).id; return { p, loan };")
+    nav('expense'); pg.click('.chip[data-p=all]'); x0 = kpi('Total expense'); nav('dashboard'); pg.click('.chip[data-p=all]'); paid0 = kpi('Paid'); pay0 = kpi('Payable (দেনা)')
+    nav('people'); pg.click('#main .row:has-text("Lender Ali") >> nth=0'); pg.wait_for_timeout(100)
+    ok('Hand loan' in pg.inner_text('.layer:last-child .sh-b') and pg.locator('.layer:last-child [data-a=settle]').count() == 0, tag + ': the person’s page lists the open loan (and offers no net settlement against it)')
+    pg.click('.layer:last-child [data-a=addEntry][data-type=make_payment]'); pg.wait_for_timeout(120)
+    al = '.layer:last-child [data-f=%s]'; alv = lambda k: pg.input_value('.layer:last-child [data-k=%s]' % k)
+    ok(pg.is_visible(al % 'alloc') and not pg.is_checked('.layer:last-child [data-k=alloc]') and 'A loan is not repaid' in pg.inner_text(al % 'alloc') and not pg.is_visible(al % 'al_l0') and not pg.is_visible(al % 'al_new'),
+       tag + ': Pay (দিলাম) to someone who lent you money has the tick box “Allocate” — not ticked, and it says a loan is not repaid; the options are hidden')
+    pg.check('.layer:last-child [data-k=alloc]'); pg.wait_for_timeout(80)
+    ok(pg.is_visible(al % 'al_l0') and 'Hand loan' in pg.inner_text(al % 'al_l0') and '5,000 left' in pg.inner_text(al % 'al_l0') and pg.is_visible(al % 'al_new') and not pg.is_visible(al % 'al_d0'), tag + ': ticked, it shows the loan (৳5,000 left) and “the rest” — no dues row, nothing is owed as dues'); shot('22-allocate-loan')
+    fill('al_l0', '1000')
+    fill('amount', '1000'); pick('acc', 'Cash'); save()
+    ok(J("return D().loan['%s'].paid" % ids['loan']) == 1000, tag + ': the repayment lowers the loan to ৳4,000'); pg.click('.layer:last-child .xbtn')
+    nav('expense'); ok(abs(kpi('Total expense') - x0) < 0.01, tag + ': a loan repayment is not an expense')
+    nav('dashboard'); ok(abs(kpi('Paid') - paid0) < 0.01 and abs(kpi('Payable (দেনা)') - (pay0 - 1000)) < 0.01, tag + ': …and is not in “Paid” on the Dashboard (Payable is ৳1,000 lower)')
+    open_add('Expense'); typ('make_payment'); fill('amount', '300'); pick('acc', 'Cash'); pick('person', 'Lender Ali'); fill('desc', 'Tea money for Ali'); save()
+    ok(J("return D().loan['%s'].paid" % ids['loan']) == 1000, tag + ': a Make Payment of ৳300 to the lender leaves the loan at ৳4,000')
+    ok(abs(kpi('Paid') - (paid0 + 300)) < 0.01 and abs(kpi('Payable (দেনা)') - (pay0 - 1000)) < 0.01, tag + ': it is in “Paid”, and Payable does not shrink')
+    nav('expense'); ok(abs(kpi('Total expense') - (x0 + 300)) < 0.01 and 'Tea money for Ali' in pg.inner_text('#main'), tag + ': it is counted as an expense (it used to be taken for a loan repayment and left out)')
+    nav('payments'); pg.click('.chip[data-p=all]'); paidP = kpi('Total paid'); nav('dashboard'); ok(abs(kpi('Paid') - paidP) < 0.01, tag + ': “Paid” on the Dashboard = “Total paid” on the Payments page')
+    nav('people'); pg.click('#main .row:has-text("Lender Ali") >> nth=0'); pg.wait_for_timeout(100); txt = pg.inner_text('.layer:last-child .sh-b')
+    ok(num(pg.inner_text('.layer:last-child .two .k:nth-child(2) .v')) == 4000 and num(pg.inner_text('.layer:last-child .two .k:nth-child(1) .v')) == 0 and 'You owe Lender Ali' in txt and num(pg.inner_text('.layer:last-child .note div')) == 4000 and 'not from dues · a payment, not a loan' in txt,
+       tag + ': the person’s page: you owe ৳4,000 (the loan) — the ৳300 payment is not shown as money he owes back'); shot('23-person-loan')
+    pg.click('.layer:last-child .row[data-a=loan]'); pg.wait_for_timeout(100); ok(pg.is_visible('.layer:last-child [data-type=loan_repay_paid]'), tag + ': tapping the loan there opens it, with “Record repayment”'); pg.click('.layer:last-child .xbtn'); pg.click('.layer:last-child .xbtn')
+
+    # --- build 12 · Allocate: one payment to someone you owe ৳2,000 on credit AND a ৳1,000 loan — ৳5,000 paid, the user says where it goes
+    mb = J("const p = A.addPerson({ name: 'Mistri Babu' }).id, hh = S.list('cat').find(c => c.name === 'Household').id; A.addEntry({ type: 'credit_purchase', date: U.today(), amount: 2000, person: p, paid: 0, cat: hh, desc: 'Tiles on credit' }); const loan = A.addLoan({ name: 'Mistri loan', type: 'received', person: p, amount: 1000, acc: acc('Cash'), date: U.today() }).id; return { p, loan };")
+    nav('expense'); pg.click('.chip[data-p=all]'); x1 = kpi('Total expense')
+    open_add('Expense'); typ('make_payment'); ok(not pg.is_visible(al % 'alloc'), tag + ': “Allocate” is not shown before a person is chosen'); pick('person', 'Mistri Babu'); pg.wait_for_timeout(80)
+    ok(pg.is_visible(al % 'alloc') and not pg.is_checked('.layer:last-child [data-k=alloc]') and '2,000' in pg.inner_text(al % 'alloc') and not pg.is_visible(al % 'al_d0'), tag + ': with the person chosen the tick box appears, not ticked: “taken off the dues (৳2,000); anything more is a plain payment. A loan is not repaid.”')
+    fill('amount', '5000'); pg.check('.layer:last-child [data-k=alloc]'); pg.wait_for_timeout(80)
+    ok(alv('al_d0') == '2000' and alv('al_l0') == '' and alv('al_new') == '3000' and '2,000 open' in pg.inner_text(al % 'al_d0') and '1,000 left' in pg.inner_text(al % 'al_l0'), tag + ': ticked: ৳2,000 to the dues, nothing to the loan until the user types it, the rest (৳3,000) for new work')
+    fill('al_l0', '1500'); ok(alv('al_new') == '1500', tag + ': typing the loan part changes “the rest” at once'); pick('acc', 'Cash'); save()
+    ok('only ৳1,000 is left' in pg.inner_text('.layer:last-child .ferr'), tag + ': a loan cannot be given more than is left of it')
+    fill('al_l0', '1000'); ok(alv('al_new') == '2000', tag + ': ৳2,000 dues + ৳1,000 loan + ৳2,000 new work = ৳5,000'); shot('26-allocate')
+    pick('cat', 'Household'); fill('desc', 'Tiles, loan and fitting'); save()
+    r = J("const p = '%s', o = L.owed(D().ppl[p]), tx = S.list('tx').filter(t => t.desc === 'Tiles, loan and fitting').sort((a, b) => a.type < b.type ? -1 : 1); return [tx.map(t => t.type + ' ' + Math.abs(t.amt)), new Set(tx.map(t => t.grp)).size, !!tx[0].grp, o.payDue, o.payLoan, o.net, D().loan['%s'].status]" % (mb['p'], mb['loan']))
+    ok(r == [['expense 2000', 'loan_repay_paid 1000', 'make_payment 2000'], 1, True, 0, 0, 0, 'Settled'], tag + ': saved as three entries of one payment — the dues cleared, the loan repaid by the ৳1,000 the user gave it, ৳2,000 an expense')
+    nav('expense'); ok(abs(kpi('Total expense') - (x1 + 2000)) < 0.01, tag + ': Expense rises by the ৳2,000 of new work only (the বাকি was counted when bought; a loan repayment is not an expense)')
+    nav('entries'); pg.click('.chip[data-p=all]'); pg.fill('[data-i=fQ]', 'Tiles, loan and fitting'); pg.wait_for_timeout(120); ok(pg.locator('#main .row').count() == 3, tag + ': Entries lists the three parts')
+    pg.click('#main .row >> nth=0'); pg.wait_for_timeout(100); txt = pg.inner_text('.layer:last-child .sh-b'); ok('One payment of ৳5,000 — allocated' in txt and 'Loan Repayment Paid' in txt and 'Make Payment' in txt and 'this entry' in txt, tag + ': each part shows the whole payment and its other parts'); shot('27-allocated-entry'); pg.click('.layer:last-child .xbtn'); pg.fill('[data-i=fQ]', ''); pg.wait_for_timeout(80)
+    # not ticked, a Make Payment is as before; ticked with nothing to the dues, the whole payment is for new work and the dues stay
+    ts = J("const p = A.addPerson({ name: 'Tiles Shop' }).id; A.addEntry({ type: 'credit_purchase', date: U.today(), amount: 2000, person: p, paid: 0, cat: S.list('cat').find(c => c.name === 'Household').id, desc: 'More tiles' }); return p;")
+    open_add('Expense'); typ('make_payment'); pick('person', 'Tiles Shop'); fill('amount', '800'); pick('acc', 'Cash'); fill('desc', 'Part of the tiles'); save()
+    ok(J("return L.owed(D().ppl['%s']).payDue" % ts) == 1200, tag + ': not ticked, a Make Payment lowers the due as before (৳1,200 left)')
+    open_add('Expense'); typ('make_payment'); pick('person', 'Tiles Shop'); fill('amount', '500'); pg.check('.layer:last-child [data-k=alloc]'); pg.wait_for_timeout(80); fill('al_d0', '0')
+    ok(alv('al_new') == '500' and not pg.is_visible(al % 'al_l0'), tag + ': someone you owe, paid for NEW work: tick Allocate, put 0 to the dues — the ৳500 is “the rest”'); pick('acc', 'Cash'); pick('cat', 'Household'); fill('desc', 'Fitting work'); save()
+    r = J("const o = L.owed(D().ppl['%s']), t = S.list('tx').find(x => x.desc === 'Fitting work'); return [t.type, t.person, o.payDue, !!t.grp]" % ts)
+    ok(r == ['expense', ts, 1200, False], tag + ': saved as one Expense with the person; the ৳1,200 due is untouched')
+    nav('people'); pg.click('#main .row:has-text("Tiles Shop") >> nth=0'); pg.wait_for_timeout(100); txt = pg.inner_text('.layer:last-child .sh-b')
+    ok('Fitting work' in txt and 'Part of the tiles' in txt and num(pg.inner_text('.layer:last-child .two .k:nth-child(2) .v')) == 1200, tag + ': his statement lists both; Payable ৳1,200'); pg.click('.layer:last-child .xbtn')
+    # Allocate and projects: a due booked for a project is paid for that project; the Project box is for the new work
+    pc = J("const p = A.addPerson({ name: 'Project Mason' }).id, pj = (S.list('prj').find(x => x.name === 'Allocate House') || { id: A.addProject({ name: 'Allocate House' }).id }).id, c = n => S.list('cat').find(x => x.name === n && x.type === 'expense').id; A.addEntry({ type: 'credit_purchase', date: U.today(), amount: 2000, person: p, paid: 0, cat: c('Project Expense'), prj: pj, desc: 'Bricks for the house' }); A.addEntry({ type: 'credit_purchase', date: U.today(), amount: 500, person: p, paid: 0, cat: c('Household'), desc: 'Own repair' }); const T = () => { const x = L.projectTotals(S.S.B, D(), '0000-01-01', '9999-12-31')[pj]; return x ? x.cost : 0; }; return { p, pj, cost: T() };")
+    nav('expense'); pg.click('.chip[data-p=all]'); x2 = kpi('Total expense')
+    open_add('Expense'); typ('make_payment'); pick('person', 'Project Mason'); fill('amount', '4000'); pg.check('.layer:last-child [data-k=alloc]'); pg.wait_for_timeout(80)
+    l0, l1 = pg.inner_text(al % 'al_d0'), pg.inner_text(al % 'al_d1')
+    ok('no project' in l0 and '500 open' in l0 and 'Allocate House (project)' in l1 and '2,000 open' in l1 and alv('al_d0') == '500' and alv('al_d1') == '2000' and alv('al_new') == '1500', tag + ': Allocate lists the dues by project: no project ৳500, the project ৳2,000 — the rest ৳1,500')
+    ok('Project of the new work' in pg.inner_text(al % 'prj') and 'its own project' in pg.inner_text(al % 'prj'), tag + ': the Project box is then for the new work only'); shot('28-allocate-project')
+    pick('prj', 'Allocate House'); pick('acc', 'Cash'); pick('cat', 'Project Expense'); fill('desc', 'Mason paid'); save()
+    r = J("const tx = S.list('tx').filter(t => t.desc === 'Mason paid').map(t => t.type + ' ' + Math.abs(t.amt) + ' ' + (t.prj === '%s' ? 'house' : t.prj ? 'other' : 'none')).sort(), x = L.projectTotals(S.S.B, D(), '0000-01-01', '9999-12-31')['%s']; return [tx, x.cost - %s, L.owed(D().ppl['%s']).payDue]" % (pc['pj'], pc['pj'], pc['cost'], pc['p']))
+    ok(r == [['expense 1500 house', 'make_payment 2000 house', 'make_payment 500 none'], 1500, 0], tag + ': saved for the right projects — the project’s due paid for the project, the own due for none, the new work a project expense: the project’s cost rises by the ৳1,500 only')
+    nav('expense'); ok(abs(kpi('Total expense') - x2) < 0.01, tag + ': and nothing is counted twice in your own Expense (the ৳500 was counted when it was bought)')
+
+    # --- build 10 · every entry can be edited, and its type changed
+    def open_tx(text, nth=0):
+        nav('entries'); pg.click('.chip[data-p=all]'); pg.fill('[data-i=fQ]', text); pg.wait_for_timeout(120); pg.click('#main .row:has-text("%s") >> nth=%d' % (text, nth)); pg.wait_for_timeout(100)
+    def edit(): pg.click('.layer:last-child [data-a=editEntry]'); pg.wait_for_timeout(120)
+    val = lambda k: pg.input_value('.layer:last-child [data-k=%s]' % k); pkv = lambda k: pg.input_value('.layer:last-child [data-pk=%s] input' % k)
+    def done(reason='fix'): fill('reason', reason); save(); pg.wait_for_timeout(120)
+    tid = J("return A.addTransfer({ date: U.today(), from: acc('Cash'), to: acc('bKash'), amount: 700, fee: 5, desc: 'Editable transfer' }).id")
+    c0 = J("return [D().acc[acc('Cash')], D().acc[acc('bKash')]]")
+    open_tx('Editable transfer'); ok(pg.is_visible('.layer:last-child [data-a=editEntry]'), tag + ': a transfer has an Edit button'); edit()
+    ok(pg.inner_text('.layer:last-child h2') == 'Edit Entry' and val('type') == 'transfer' and pkv('from') == 'Cash' and pkv('to') == 'bKash' and val('amount') == '700' and val('fee') == '5', tag + ': the form opens with the transfer as it is (from, to, amount, fee)'); shot('24-edit-transfer')
+    fill('amount', '900'); done('wrong amount'); c1 = J("return [D().acc[acc('Cash')], D().acc[acc('bKash')]]")
+    ok(abs(c1[0] - (c0[0] - 200)) < 0.01 and abs(c1[1] - (c0[1] + 200)) < 0.01 and 'Edit history' in pg.inner_text('.layer:last-child .sh-b'), tag + ': the edit is saved: both accounts follow, the history is kept')
+    edit(); typ('expense'); ok('Was: Transfer' in pg.inner_text('.layer:last-child [data-f=type]') and pkv('acc') == 'Cash', tag + ': the type can be changed — to Expense, and the account follows'); shot('25-edit-type')
+    pick('cat', 'Food'); done('it was an expense'); c2 = J("return [D().acc[acc('Cash')], D().acc[acc('bKash')], S.S.B.tx['%s'].type, S.S.B.tx['%s'].id]" % (tid, tid))
+    ok(abs(c2[0] - c1[0]) < 0.01 and abs(c2[1] - (c0[1] - 700)) < 0.01 and c2[2] == 'expense' and 'Transfer' in pg.inner_text('.layer:last-child .sh-b'), tag + ': saved as an expense — the same entry, bKash no longer gets the money, the old type is in its history')
+    pg.click('.layer:last-child .xbtn')
+    open_tx('Loan Received: Hand loan'); edit()
+    ok(val('type') == 'loan_received' and val('name') == 'Hand loan' and val('amount') == '5000' and pkv('person') == 'Lender Ali' and val('desc') == '', tag + ': a loan entry opens for editing with its name, amount and person')
+    fill('name', 'Hand loan (Ali)'); fill('amount', '5500'); done('more was lent'); pg.click('.layer:last-child .xbtn')
+    ok(J("const l = S.get('loan', '%s'); return [l.name, l.amount, D().loan[l.id].paid, S.list('tx').find(t => t.link === l.id && t.type === 'loan_received').desc]" % ids['loan']) == ['Hand loan (Ali)', 5500, 1000, 'Loan Received: Hand loan (Ali)'], tag + ': the loan and its entry are changed together (৳5,500, ৳1,000 repaid)')
+    open_tx('Loan Repayment: Hand loan'); edit(); ok(val('type') == 'loan_repay_paid' and val('link') == ids['loan'] and val('amount') == '1000', tag + ': a loan repayment opens for editing on its loan')
+    fill('amount', '9000'); done(); ok('exceeds' in pg.inner_text('.layer:last-child .ferr'), tag + ': it cannot be more than the loan'); fill('amount', '1500'); save(); pg.wait_for_timeout(120); pg.click('.layer:last-child .xbtn')
+    ok(J("return D().loan['%s'].paid" % ids['loan']) == 1500, tag + ': ৳1,500 repaid after the edit')
+    J("A.addSaving('fdr', { name: 'Edit FDR', principal: 20000, acc: acc('Cash'), opened: U.today() }); const p = A.addPerson({ name: 'Net Co' }).id; A.addEntry({ type: 'add_receivable', date: U.today(), amount: 900, person: p }); A.addEntry({ type: 'add_payable', date: U.today(), amount: 500, person: p }); A.settleNet(p);")
+    open_tx('New FDR: Edit FDR'); edit(); ok(val('type') == 'new_fdr' and val('name') == 'Edit FDR' and val('amount') == '20000', tag + ': an FDR entry opens for editing'); fill('amount', '25000'); fill('bank', 'City'); done(); pg.click('.layer:last-child .xbtn')
+    ok(J("const f = S.list('fdr').find(x => x.name === 'Edit FDR'); return [f.principal, f.bank, D().fdr[f.id].principal]") == [25000, 'City', 25000], tag + ': the FDR follows (৳25,000, bank City)')
+    open_tx('Net Settlement with Net Co'); edit(); ok(pg.inner_text('.layer:last-child h2') == 'Edit Net Settlement' and val('amount') == '500', tag + ': a net settlement can be edited (amount, date, note)'); fill('amount', '200'); done(); pg.click('.layer:last-child .xbtn')
+    ok(J("const p = S.list('ppl').find(x => x.name === 'Net Co'), o = L.owed(D().ppl[p.id]); return [o.recvDue, o.payDue]") == [700, 300], tag + ': ৳200 netted after the edit: ৳700 and ৳300 stay open')
+    J("A.addEntry({ type: 'expense', date: U.today(), amount: 400, acc: acc('bKash'), desc: 'Fee parent', fee: 6 });")
+    open_tx('Service Fee — Fee parent'); edit(); ok(pg.inner_text('.layer:last-child h2') == 'Edit Entry' and val('amount') == '400' and val('fee') == '6', tag + ': Edit on a service fee opens the entry it belongs to, where the fee is'); pg.click('.layer:last-child .xbtn'); pg.click('.layer:last-child .xbtn')
+    pg.fill('[data-i=fQ]', ''); pg.wait_for_timeout(80)
+
     # --- Back button
     nav('people'); pg.go_back(); pg.wait_for_timeout(150); ok(pg.text_content('#title') != 'Debts & Credits', tag + ': Back leaves the page')
     open_add('Expense'); pg.go_back(); pg.wait_for_timeout(150); ok(pg.locator('#layers .layer').count() == 0, tag + ': Back closes an open form')
@@ -384,7 +515,7 @@ def run(p, width, height, mobile):
 
 def offline(p):
     # the installed app with no internet: it must open and save
-    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox']); ctx = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True); pg = ctx.new_page()
+    b = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox']); ctx = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True); pg = ctx.new_page()
     pg.on('pageerror', lambda e: errs.append('PAGEERROR ' + str(e)))
     pg.goto(URL); pg.fill('#gName', 'Rahim'); pg.fill('#gPin', '12345'); pg.fill('#gPin2', '12345'); pg.click('[data-g=create]'); pg.wait_for_selector('#app:not([hidden])')
     pg.evaluate("navigator.serviceWorker.ready.then(() => 1)"); pg.wait_for_timeout(1500)

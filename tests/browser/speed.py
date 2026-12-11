@@ -1,10 +1,12 @@
 # Daily Hishab — speed with a big book: 5,000 entries, CPU slowed 4× (roughly a mid-range Android phone).
 # Run:  python3 tests/browser/speed.py   (local server on docs/ at :8765)
 import os, json, random, time, sys, datetime
+import os as _os
+CHROME = _os.environ.get('DH_CHROME', '/usr/bin/google-chrome'); CHROME = CHROME if _os.path.exists(CHROME) else None
 from playwright.sync_api import sync_playwright
 URL = os.environ.get('DH_URL', 'http://localhost:8765/'); N = int(os.environ.get('DH_N', '5000'))
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    b = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox'])
     ctx = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True, accept_downloads=True); pg = ctx.new_page()
     pg.goto(URL); pg.fill('#gName', 'Speed'); pg.fill('#gPin', '12345'); pg.fill('#gPin2', '12345'); pg.click('[data-g=create]'); pg.wait_for_selector('#app:not([hidden])')
     pg.click('#tabs [data-a=more]'); pg.click('.menu .btn:has-text("Settings")')
