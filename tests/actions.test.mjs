@@ -4,10 +4,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { openStore, S, getD, list } from '../docs/js/store.js';
+import { openStore, S, getD, list, get, patch } from '../docs/js/store.js';
 import * as A from '../docs/js/actions.js';
-import { setToday } from '../docs/js/util.js';
-import { expenseRows, balances, isLive, periodSummary, owed, standing, duesByProject, projectTotals } from '../docs/js/ledger.js';
+import { setToday, r2 } from '../docs/js/util.js';
+import { expenseRows, incomeRows, taxNet, srcLabel, balances, isLive, periodSummary, owed, standing, duesByProject, projectTotals } from '../docs/js/ledger.js';
 import { cardOverview } from '../docs/js/cards.js';
 
 const fx = JSON.parse(fs.readFileSync(new URL('./fixtures/v3-book.json', import.meta.url)));
@@ -210,9 +210,9 @@ test('FIXED · a payment received is not a loan repayment either; a settlement n
   assert.equal(D.ppl[b].recv, 3600, 'the plain total (what the old app kept) is unchanged, so imports still compare');
   // dues both ways → net settle takes the smaller of the DUES, the loan is left alone
   e({ type: 'add_receivable', date: d(4), amount: 900, person: b }); e({ type: 'add_payable', date: d(5), amount: 300, person: b });
-  o = owed(getD().ppl[b]); assert.deepEqual([o.recvDue, o.payDue], [500, 300]);
+  o = owed(getD().ppl[b]); assert.deepEqual([o.recvDue, o.payDue], [900, 300], 'the ৳400 received earlier beyond the dues is not set against the due booked later');
   assert.equal(ok(A.settleNet(b)).amount, 300);
-  o = owed(getD().ppl[b]); assert.deepEqual([o.recvDue, o.payDue, o.recvLoan, o.net], [200, 0, 4000, 4200]);
+  o = owed(getD().ppl[b]); assert.deepEqual([o.recvDue, o.payDue, o.recvLoan, o.net], [600, 0, 4000, 4600]);
   // a settlement of an older version that went into a loan still counts as it did then (no balance jumps)
   assert.deepEqual((x => [x.recvDue, x.recvLoan, x.payDue, x.asset, x.liab])(owed({ recv: 3000, pay: 0, lrecv: 4000, lpay: 0, stl: 1000 })), [0, 3000, 0, 3000, 0]);
 });
@@ -339,11 +339,99 @@ test('NEW · Allocate and projects: each due is paid for its own project, the re
   const base = { date: d(3), acc: Cash, person: m, desc: 'Mason' };
   ok(A.saveParts([Object.assign({ type: 'make_payment', amount: 2000, prj: pj, cat: PEc }, base), Object.assign({ type: 'make_payment', amount: 500, prj: '', cat: Sh }, base), Object.assign({ type: 'expense', amount: 1500, prj: pj, cat: PEc }, base)]));
   assert.equal(cost(), 2000 + 1500, 'the project: its purchase + the new work — the payment of its due is not a second cost'); assert.equal(own(), 500, 'your own expense: the purchase only — its payment is not counted again');
-  assert.deepEqual(duesByProject(S.B, getD(), m).pay, { [pj]: 0, '': 0 }); assert.equal(owed(getD().ppl[m]).payDue, 0);
-  // what Allocate prevents: the same ৳2,000 project due paid with NO project on the payment is counted a second time, as your own expense
-  const m2 = P('Mason 2'); ok(A.addEntry({ type: 'credit_purchase', date: d(4), amount: 2000, person: m2, paid: 0, cat: PEc, prj: pj })); const o0 = own();
-  ok(A.addEntry({ type: 'make_payment', date: d(5), amount: 2000, acc: Cash, person: m2 })); assert.equal(own() - o0, 2000, 'a plain Make Payment must carry the project of the due (unchanged rule)');
-  assert.equal(duesByProject(S.B, getD(), m2).pay[pj], 2000, '…and the project’s due is still open in the project’s own count');
+  assert.deepEqual(duesByProject(S.B, getD(), m).pay, {}); assert.equal(owed(getD().ppl[m]).payDue, 0);
+  // A1 — the same ৳2,000 project due paid with NO project on the payment: it clears the project's due and is not counted a second time
+  const m2 = P('Mason 2'); ok(A.addEntry({ type: 'credit_purchase', date: d(4), amount: 2000, person: m2, paid: 0, cat: PEc, prj: pj })); const o0 = own(), c0 = cost();
+  ok(A.addEntry({ type: 'make_payment', date: d(5), amount: 2000, acc: Cash, person: m2 })); assert.equal(own() - o0, 0, 'a plain Make Payment that pays a project due is not an expense of your own'); assert.equal(cost(), c0, '…and not a second cost of the project');
+  assert.deepEqual(duesByProject(S.B, getD(), m2).pay, {}, 'the project’s due is cleared'); assert.equal(owed(getD().ppl[m2]).payDue, 0);
+  // …and the other way: a due with no project (a typed Add Payable) paid by a payment entered for the project — the expense is your own, the project is not charged
+  const m3 = P('Mason 3'); ok(A.addEntry({ type: 'add_payable', date: d(6), amount: 700, person: m3 })); const o1 = own(), c1 = cost();
+  ok(A.addEntry({ type: 'make_payment', date: d(7), amount: 1000, acc: Cash, person: m3, prj: pj, cat: PEc }));
+  assert.equal(own() - o1, 700, 'the ৳700 typed due is your own expense, counted when it is paid'); assert.equal(cost() - c1, 300, 'the ৳300 beyond it is new work for the project');
+});
+
+// ---- group A of the QC: every case is checked two ways — the figure itself, and "net worth moved by exactly the profit"
+const profitOf = () => { const s = periodSummary(S.B, getD(), '0000-01-01', '9999-12-31'); return r2(s.inc - s.exp); }, nwOf = () => balances(S.B, getD()).netWorth;
+const sameMove = (f, msg) => { const n0 = nwOf(), p0 = profitOf(); f(); near((nwOf() - n0) - (profitOf() - p0), 0, msg + ' — net worth and profit moved by the same amount'); };
+test('QC A2 · a payment made before a due does not swallow the due that is booked later', () => {
+  const P = n => ok(A.addPerson({ name: n })).id, d = n => '2038-01-' + String(n).padStart(2, '0'), Cash = acc('Cash'), Food = cat('Food');
+  const p = P('Service man'), exp = () => periodSummary(S.B, getD(), d(1), d(31)).exp;
+  sameMove(() => { ok(A.addEntry({ type: 'make_payment', date: d(1), amount: 1000, acc: Cash, person: p })); ok(A.addEntry({ type: 'credit_purchase', date: d(10), amount: 1000, paid: 0, person: p, cat: Food })); }, 'pay first, buy on credit later');
+  const o = owed(getD().ppl[p]); assert.deepEqual([o.payDue, o.overPaid], [1000, 1000], 'you still owe the ৳1,000 bought on credit'); assert.equal(exp(), 2000);
+  // the other order — the due first, then the payment — clears it, and is one expense
+  const q = P('Shop man'); ok(A.addEntry({ type: 'credit_purchase', date: d(11), amount: 800, paid: 0, person: q, cat: Food })); ok(A.addEntry({ type: 'make_payment', date: d(12), amount: 800, acc: Cash, person: q }));
+  assert.equal(owed(getD().ppl[q]).payDue, 0); assert.equal(exp(), 2800);
+  // on one date the due counts first, whichever was typed first
+  const r = P('Same day'); ok(A.addEntry({ type: 'make_payment', date: d(15), amount: 300, acc: Cash, person: r })); ok(A.addEntry({ type: 'add_payable', date: d(15), amount: 300, person: r }));
+  assert.equal(owed(getD().ppl[r]).payDue, 0, 'a due and its payment on the same day: settled');
+  // a set-off cannot clear a due booked after its date
+  const z = P('Dated'); ok(A.addEntry({ type: 'add_receivable', date: d(20), amount: 500, person: z })); ok(A.addEntry({ type: 'add_payable', date: d(22), amount: 500, person: z }));
+  assert.match(A.setOff(z, { date: d(21), amount: 500, recv: [{ prj: '', amount: 500 }], pay: [{ prj: '', amount: 500 }] }).error, /booked after its date/);
+  ok(A.setOff(z, { date: d(22), amount: 500, recv: [{ prj: '', amount: 500 }], pay: [{ prj: '', amount: 500 }] })); assert.equal(owed(getD().ppl[z]).net, 0);
+});
+test('QC A3 + A4 · money received: a typed due is income when it is received, and so is what comes beyond the dues', () => {
+  const P = n => ok(A.addPerson({ name: n })).id, d = n => '2038-02-' + String(n).padStart(2, '0'), Cash = acc('Cash');
+  const p = P('Customer'), S2 = () => periodSummary(S.B, getD(), d(1), d(28)), rows = () => incomeRows(S.B, getD(), d(1), d(28)).rows;
+  sameMove(() => { ok(A.addEntry({ type: 'add_receivable', date: d(1), amount: 300, person: p })); assert.equal(S2().inc, 0, 'a typed due is not income yet');
+    ok(A.addEntry({ type: 'receive_payment', date: d(2), amount: 1000, acc: Cash, person: p })); }, 'he owes 300 and pays 1,000');
+  assert.equal(S2().inc, 1000, 'the ৳300 due and the ৳700 beyond it are both income when received');
+  const o = owed(getD().ppl[p]); assert.deepEqual([o.recvDue, o.payDue, o.overRecv, o.net], [0, 0, 700, 0], 'nothing is owed either way — a payment is not a loan');
+  assert.deepEqual(rows().map(x => [x.t.type, x.amount, !!x.other]), [['receive_payment', 1000, true]], 'it is listed on the Income page');
+  assert.equal(taxNet(S.B, getD(), d(1), d(28)).cats['Payments received'].inc, 1000, 'and in the tax income, like the Income page');
+  // dues both ways, set off: the typed payable is an expense, the typed receivable an income — the same amount each way
+  const q = P('Both ways'); ok(A.addEntry({ type: 'add_payable', date: d(5), amount: 500, person: q })); ok(A.addEntry({ type: 'add_receivable', date: d(5), amount: 500, person: q }));
+  const s0 = S2(); sameMove(() => ok(A.setOff(q, { date: d(6), amount: 500, recv: [{ prj: '', amount: 500 }], pay: [{ prj: '', amount: 500 }] })), 'set-off');
+  assert.deepEqual([S2().inc - s0.inc, S2().exp - s0.exp], [500, 500]);
+  // a due of a project was the project's income when it was booked: receiving it is not income again
+  const pj = ok(A.addProject({ name: 'A3 project' })).id, c = P('Client'); ok(A.addEntry({ type: 'add_receivable', date: d(8), amount: 2000, person: c, prj: pj }));
+  const i0 = S2().inc; ok(A.addEntry({ type: 'receive_payment', date: d(9), amount: 2000, acc: Cash, person: c })); assert.equal(S2().inc, i0, 'paid without the project chosen: still counted once');
+  assert.equal(projectTotals(S.B, getD(), d(1), d(28))[pj].inc, 2000); assert.equal(owed(getD().ppl[c]).recvDue, 0);
+});
+test('QC A5 · a deposit or FDR that gives back more or less than was put in: the profit is income, the loss an expense', () => {
+  const d = n => '2038-03-' + String(n).padStart(2, '0'), Cash = acc('Cash'), S2 = () => periodSummary(S.B, getD(), d(1), d(31));
+  const a = ok(A.addSaving('dep', { name: 'QC DPS up', principal: 1000, acc: Cash, opened: d(1) })).id, b = ok(A.addSaving('fdr', { name: 'QC FDR down', principal: 1000, acc: Cash, opened: d(1) })).id;
+  sameMove(() => ok(A.withdrawSaving(a, { amount: 1200, acc: Cash, date: d(10) })), 'withdrawn above the principal'); assert.deepEqual([S2().inc, S2().exp], [200, 0]);
+  sameMove(() => ok(A.withdrawSaving(b, { amount: 900, acc: Cash, date: d(11) })), 'withdrawn below the principal'); assert.deepEqual([S2().inc, S2().exp, S2().loss], [200, 100, 100]);
+  assert.deepEqual(incomeRows(S.B, getD(), d(1), d(31)).rows.map(x => [srcLabel(S.B, x.t), x.amount]), [['Deposit / FDR profit', 200]]);
+  assert.deepEqual(expenseRows(S.B, getD(), d(1), d(31), {}).map(x => [x.t.type, x.amount, x.loss]), [['deposit_withdrawal', 100, true]]);
+  const c = ok(A.addSaving('dep', { name: 'QC DPS same', principal: 500, acc: Cash, opened: d(12) })).id; ok(A.withdrawSaving(c, { amount: 0, acc: Cash, date: d(13) })); assert.deepEqual([S2().inc, S2().exp], [200, 100], 'exactly the principal back: neither');
+});
+test('QC A6 · an investment: taking out more than the capital is profit; closing it with capital in it is a loss', () => {
+  const d = n => '2038-04-' + String(n).padStart(2, '0'), Cash = acc('Cash'), S2 = () => periodSummary(S.B, getD(), d(1), d(30));
+  const i = ok(A.addInvestment({ name: 'QC shop share' })).id; ok(A.addEntry({ type: 'new_investment', date: d(1), amount: 500, acc: Cash, inv: i }));
+  let w; sameMove(() => { w = ok(A.addEntry({ type: 'capital_withdrawal', date: d(5), amount: 2000, acc: Cash, inv: i })).id; }, 'withdraw 2,000 of a capital of 500');
+  assert.deepEqual([getD().inv[i].cap, getD().inv[i].profit, getD().invGain[w], S2().inc], [0, 1500, 1500, 1500], 'capital stops at 0; the ৳1,500 beyond it is profit');
+  assert.equal(taxNet(S.B, getD(), d(1), d(30)).cats['QC shop share'].inc, 1500);
+  // closed with capital still in it
+  const j = ok(A.addInvestment({ name: 'QC lost land' })).id; ok(A.addEntry({ type: 'new_investment', date: d(6), amount: 5000, acc: Cash, inv: j })); ok(A.addEntry({ type: 'capital_withdrawal', date: d(7), amount: 1000, acc: Cash, inv: j }));
+  setToday(d(20)); let r; sameMove(() => { r = ok(A.updateMaster('inv', j, { st: 'Closed' })); }, 'close it with 4,000 still in it'); setToday('2026-12-07');
+  assert.equal(r.loss, 4000); assert.deepEqual([S2().exp, S2().loss, get('inv', j).closed], [4000, 4000, d(20)]);
+  assert.deepEqual(expenseRows(S.B, getD(), d(1), d(30), {}).map(x => [x.t.type, x.amount, x.t.date, x.loss]), [['capital_loss', 4000, d(20), true]]);
+  sameMove(() => ok(A.updateMaster('inv', j, { st: 'Active' })), 'made active again'); assert.equal(S2().exp, 0, 'the loss follows the status'); assert.equal(get('inv', j).closed, '');
+});
+test('QC A7 · an account that still holds money cannot be made inactive, and an inactive account takes no entries', () => {
+  const d = n => '2038-05-' + String(n).padStart(2, '0'), Cash = acc('Cash'), Food = cat('Food');
+  const a = ok(A.addAccount({ name: 'QC old bank', type: 'bank', balance: 7000 })).id, n0 = nwOf();
+  assert.match(A.updateMaster('acc', a, { st: 'Inactive' }).error, /still holds/); assert.equal(get('acc', a).st, 'Active');
+  ok(A.addTransfer({ date: d(1), from: a, to: Cash, amount: 7000 })); const e = ok(A.addEntry({ type: 'expense', date: d(1), amount: 10, acc: Cash, cat: Food })).id;
+  ok(A.updateMaster('acc', a, { st: 'Inactive' })); near(nwOf(), n0 - 10, 'nothing disappears');
+  assert.match(A.addEntry({ type: 'expense', date: d(2), amount: 10, acc: a, cat: Food }).error, /inactive/); assert.match(A.addTransfer({ date: d(2), from: Cash, to: a, amount: 5 }).error, /inactive/);
+  assert.match(A.editEntry(e, { type: 'expense', date: d(1), amount: 10, acc: a, cat: Food, reason: 'move' }).error, /inactive/, 'an entry cannot be moved onto it');
+  const tr = list('tx').find(t => t.type === 'transfer' && t.acc === a).id; ok(A.editEntry(tr, { type: 'transfer', date: d(1), from: a, to: Cash, amount: 7000, note: 'checked', reason: 'note' }));     // its own old entries can still be corrected
+  // an account that is inactive with money in it (an older book, or another device): the money is still counted
+  patch('acc', a, { st: 'Active' }); ok(A.addEntry({ type: 'income', date: d(3), amount: 250, acc: a, cat: cat('Salary', 'income') })); const n1 = nwOf(); patch('acc', a, { st: 'Inactive' }); near(nwOf(), n1, 'counted in net worth all the same');
+  patch('acc', a, { st: 'Active' });
+});
+test('QC A8 · Shopping history follows the entries: an edited price, a reversed item', () => {
+  const d = '2038-06-01', Cash = acc('Cash'), Food = cat('Food');
+  const it = ['QC rice', 'QC oil'].map((n, k) => { const x = ok(A.shopAdd(n)).item; ok(A.shopUpdate(x.id, { price: 500 + k * 100, cat: Food, checked: true })); return x.id; });
+  const bid = ok(A.shopCheckout({ itemIds: it, type: 'paid', date: d, acc: Cash }, true)).batchId;
+  let v = A.shopBatchView(bid); assert.deepEqual([v.total, v.paid, v.due, v.items.map(x => x.price), v.changed], [1100, 1100, 0, [500, 600], false]);
+  ok(A.editEntry(get('shop', it[0]).txn, { type: 'expense', date: d, amount: 900, acc: Cash, cat: Food, reason: 'price was wrong' }));
+  v = A.shopBatchView(bid); assert.deepEqual([v.total, v.paid, v.items.map(x => x.price), v.changed], [1500, 1500, [900, 600], true], 'the history shows what the entry says now');
+  ok(A.reverseEntry(get('shop', it[1]).txn));
+  v = A.shopBatchView(bid); assert.deepEqual([v.total, v.count, v.items.map(x => [x.price, x.reversed])], [900, 1, [[900, false], [0, true]]], 'a reversed item is not counted');
+  ok(A.reverseEntry(get('shop', it[0]).txn)); assert.equal(A.shopBatchView(bid).allReversed, true);
 });
 
 test('NEW · Set-off: what he owes you is reduced by what you owe him — dues and loans, no money moves', () => {

@@ -391,7 +391,7 @@ def run(p, width, height, mobile):
     ok('📁' not in pg.inner_text('#main .rows'), tag + ': no project entry is listed on the Expense page'); ok('not counted here' in txt, tag + ': the Expense page says project costs are not counted here'); shot('18-expense-projects')
     nav('income'); pg.click('.chip[data-p=all]'); inc0 = kpi('Net income'); pp0 = kpi('Project net profit'); int0 = row('Interior')
     ok(pg.locator('#incPrj .row').count() >= 1 and 'Project profit — Interior' in pg.inner_text('#main'), tag + ': the Income page lists each project with its net profit, and counts it in income')
-    bk = '#main .card.bk:has-text("Income by category")'; shares = [float(x.replace('%', '').replace('<', '')) for x in pg.locator(bk + ' .bxr .p').all_inner_texts()]; rows_n = pg.locator(bk + ' .bxr:not(.adj)').count()
+    bk = '#main .card.bk:has-text("Income by category")'; shares = [0.5 if '<' in x else float(x.replace('%', '')) for x in pg.locator(bk + ' .bxr .p').all_inner_texts()]; rows_n = pg.locator(bk + ' .bxr:not(.adj)').count()
     ok(rows_n >= 2 and pg.locator(bk + ' .stk i').count() == rows_n and num(pg.inner_text(bk + ' .bkt b')) == inc0, tag + ': "Income by category" shows the total, one bar cut into the categories and a line for each')
     ok(98 <= sum(shares) <= 102 and abs(sum(num(x) for x in pg.locator(bk + ' .bxr b').all_inner_texts()) - inc0) < 0.01, tag + ': its lines add up to the total (a last line gives charges that belong to no category) and the shares to 100%')
     pb = '#main .card.bk:has(#incPrj)'; ok(num(pg.inner_text(pb + ' .bkt b')) == pp0 and pg.locator('#incPrj .row.tx:has-text("Interior") .x .tag').count() >= 2 and 'net p' in pg.inner_text('#incPrj .row:has-text("Interior") .a'), tag + ': the projects card shows the net profit in all, and for each project its income, costs and net profit')
@@ -448,14 +448,23 @@ def run(p, width, height, mobile):
     ok(J("return D().loan['%s'].paid" % ids['loan']) == 1000, tag + ': the repayment lowers the loan to ৳4,000'); pg.click('.layer:last-child .xbtn')
     nav('expense'); ok(abs(kpi('Total expense') - x0) < 0.01, tag + ': a loan repayment is not an expense')
     nav('dashboard'); ok(abs(kpi('Paid') - paid0) < 0.01 and abs(kpi('Payable (দেনা)') - (pay0 - 1000)) < 0.01, tag + ': …and is not in “Paid” on the Dashboard (Payable is ৳1,000 lower)')
-    open_add('Expense'); typ('make_payment'); fill('amount', '300'); pick('acc', 'Cash'); pick('person', 'Lender Ali'); fill('desc', 'Tea money for Ali'); save()
-    ok(J("return D().loan['%s'].paid" % ids['loan']) == 1000, tag + ': a Make Payment of ৳300 to the lender leaves the loan at ৳4,000')
-    ok(abs(kpi('Paid') - (paid0 + 300)) < 0.01 and abs(kpi('Payable (দেনা)') - (pay0 - 1000)) < 0.01, tag + ': it is in “Paid”, and Payable does not shrink')
+    # build 20: nothing is owed to him as dues, so the ৳300 is extra money — the form asks where it goes (the Allocate rule)
+    open_add('Expense'); typ('make_payment'); fill('amount', '300'); pick('acc', 'Cash'); pick('person', 'Lender Ali'); fill('desc', 'Tea money for Ali')
+    L1 = '.layer:last-child '; hint = pg.inner_text(L1 + '[data-f=alloc] .hint')
+    ok(pg.is_checked(L1 + '[data-k=alloc]') and 'is not for a due' in hint and 'always allocated' in hint, tag + ': a payment with nothing owed: Allocate ticks itself and says the ৳300 is not for a due')
+    ok(pg.is_visible(L1 + '[data-k=al_kind]') and num(pg.input_value(L1 + '[data-k=al_new]')) == 300 and [o.strip() for o in pg.locator(L1 + '[data-k=al_kind] option').all_inner_texts()] == ['Expense — new work or service', 'Advance payment', 'A loan to Lender Ali'],
+       tag + ': “The rest of the money” is ৳300 and the user chooses where it goes: expense, advance or a loan')
+    pg.click(L1 + '[data-k=alloc]'); pg.wait_for_timeout(120); ok(pg.is_checked(L1 + '[data-k=alloc]') and pg.is_visible(L1 + '[data-k=al_kind]'), tag + ': the box cannot be unticked while there is extra money')
+    fill('amount', ''); pg.wait_for_timeout(80); ok(not pg.is_visible(L1 + '[data-k=al_kind]'), tag + ': with no amount there is nothing to allocate'); fill('amount', '300'); pg.wait_for_timeout(80)
+    save()
+    ok(J("return D().loan['%s'].paid" % ids['loan']) == 1000, tag + ': ৳300 paid to the lender as an expense leaves the loan at ৳4,000')
+    ok(J("const t = S.list('tx').find(x => x.desc === 'Tea money for Ali'); return [t.type, t.amt, !!t.person]") == ['expense', -300, True], tag + ': it is saved as what was chosen — an Expense, with his name')
+    ok(abs(kpi('Paid') - paid0) < 0.01 and abs(kpi('Payable (দেনা)') - (pay0 - 1000)) < 0.01, tag + ': Payable does not shrink (and “Paid” counts payments of dues only)')
     nav('expense'); ok(abs(kpi('Total expense') - (x0 + 300)) < 0.01 and 'Tea money for Ali' in pg.inner_text('#main'), tag + ': it is counted as an expense (it used to be taken for a loan repayment and left out)')
     nav('payments'); pg.click('.chip[data-p=all]'); paidP = kpi('Total paid'); nav('dashboard'); ok(abs(kpi('Paid') - paidP) < 0.01, tag + ': “Paid” on the Dashboard = “Total paid” on the Payments page')
     nav('people'); pg.click('#main .row:has-text("Lender Ali") >> nth=0'); pg.wait_for_timeout(100); txt = pg.inner_text('.layer:last-child .sh-b')
-    ok(num(pg.inner_text('.layer:last-child .two .k:nth-child(2) .v')) == 4000 and num(pg.inner_text('.layer:last-child .two .k:nth-child(1) .v')) == 0 and 'You owe Lender Ali' in txt and num(pg.inner_text('.layer:last-child .note div')) == 4000 and 'not from dues · a payment, not a loan' in txt,
-       tag + ': the person’s page: you owe ৳4,000 (the loan) — the ৳300 payment is not shown as money he owes back'); shot('23-person-loan')
+    ok(num(pg.inner_text('.layer:last-child .two .k:nth-child(2) .v')) == 4000 and num(pg.inner_text('.layer:last-child .two .k:nth-child(1) .v')) == 0 and 'You owe Lender Ali' in txt and num(pg.inner_text('.layer:last-child .note div')) == 4000 and 'Tea money for Ali' in txt,
+       tag + ': the person’s page: you owe ৳4,000 (the loan) — the ৳300 is listed, and is not money he owes back'); shot('23-person-loan')
     pg.click('.layer:last-child .row[data-a=loan]'); pg.wait_for_timeout(100); ok(pg.is_visible('.layer:last-child [data-type=loan_repay_paid]'), tag + ': tapping the loan there opens it, with “Record repayment”'); pg.click('.layer:last-child .xbtn'); pg.click('.layer:last-child .xbtn')
 
     # --- build 12 · Allocate: one payment to someone you owe ৳2,000 on credit AND a ৳1,000 loan — ৳5,000 paid, the user says where it goes
@@ -599,6 +608,90 @@ def run(p, width, height, mobile):
     kinds = J("const Sh = await import('./js/share.js'); const out = []; for (const t of S.list('tx')) { try { const d = Sh.docEntry(t.id); if (!d) continue; const f = await Sh.docFiles(d); if (!(f.length === 1 && f[0].size > 8000)) out.push(t.type + ' ' + t.id); } catch (e) { out.push(t.type + ': ' + e.message); } if (out.length > 4) break; } return [out, S.list('tx').length, new Set(S.list('tx').map(t => t.type)).size];")
     ok(kinds[0] == [] and kinds[1] > 60 and kinds[2] >= 15, tag + ': a receipt can be made of every entry in the book (%d entries of %d types)' % (kinds[1], kinds[2]))
     pg.fill('[data-i=fQ]', ''); pg.wait_for_timeout(80)
+
+    # --- build 20 · group A of the QC (payments and dues, extra money, deposits, investments, hidden accounts, shopping history)
+    L1 = '.layer:last-child '; close = lambda: (pg.click(L1 + '.xbtn'), pg.wait_for_timeout(80))
+    allT = lambda: J("const s = L.periodSummary(S.S.B, D(), '0000-01-01', '9999-12-31'), b = L.balances(S.S.B, D()); return { inc: s.inc, exp: s.exp, nw: b.netWorth }")
+    find = lambda text: (nav('entries'), pg.click('.chip[data-p=all]'), pg.fill('[data-i=fQ]', text), pg.wait_for_timeout(150), pg.click('#main .row.tx:has-text("%s") >> nth=0' % text), pg.wait_for_timeout(120))
+    q = J("const P = n => A.addPerson({ name: n }).id, c = n => S.list('cat').find(x => x.name === n && !x.parent).id, T = U.today(), pj = A.addProject({ name: 'QC project' }).id; const mason = P('QC Mason'), cust = P('QC Customer'), late = P('QC Late'); A.addEntry({ type: 'credit_purchase', date: T, amount: 2000, paid: 0, person: mason, cat: c('Project Expense'), prj: pj, desc: 'QC bricks' }); A.addEntry({ type: 'add_receivable', date: T, amount: 300, person: cust, desc: 'QC due' }); A.addEntry({ type: 'credit_purchase', date: T, amount: 500, paid: 0, person: late, cat: c('Food'), desc: 'QC late rice' }); return { pj, mason, cust, late, T, cost: (L.projectTotals(S.S.B, D(), '0000-01-01', '9999-12-31')[pj] || {}).cost }")
+    # A1 — a project's due paid with a plain Make Payment (no project chosen): counted once
+    a0 = allT(); open_add('Expense'); typ('make_payment'); fill('amount', '2000'); pick('acc', 'Cash'); pick('person', 'QC Mason'); fill('desc', 'QC pay bricks')
+    ok(not pg.is_checked(L1 + '[data-k=alloc]') and 'taken off the dues (৳2,000)' in pg.inner_text(L1 + '[data-f=alloc] .hint'), tag + ': A1 · a payment of exactly the dues is a plain payment — Allocate stays a choice'); save()
+    a1 = allT(); ok(abs(a1['exp'] - a0['exp']) < 0.01 and abs(a1['inc'] - a0['inc']) < 0.01 and J("return (L.projectTotals(S.S.B, D(), '0000-01-01', '9999-12-31')['%s']).cost" % q['pj']) == q['cost'] and J("return L.owed(D().ppl['%s']).payDue" % q['mason']) == 0,
+       tag + ': A1 · it clears the project’s due and is not counted a second time — neither as your expense nor as a project cost')
+    find('QC pay bricks'); ok('Cleared dues · QC project' in pg.inner_text(L1 + '.sh-b'), tag + ': A1 · the entry’s page says which dues it cleared'); close()
+    # A2 — a payment cannot clear a due booked after its date: the form says so and asks where the money goes
+    yday = J("const d = new Date(); d.setDate(d.getDate() - 1); return U.ymd(d)")
+    open_add('Expense'); typ('make_payment'); pick('acc', 'Cash'); pick('person', 'QC Late'); fill('date', yday); fill('amount', '500'); pg.wait_for_timeout(100); hint = pg.inner_text(L1 + '[data-f=alloc] .hint')
+    ok(pg.is_checked(L1 + '[data-k=alloc]') and 'booked after this date' in hint and num(pg.input_value(L1 + '[data-k=al_new]')) == 500, tag + ': A2 · dated the day before the purchase on credit, the payment cannot clear it: the ৳500 is extra money to allocate')
+    fill('date', q['T']); pg.wait_for_timeout(120); ok(not pg.is_checked(L1 + '[data-k=alloc]') and not pg.is_visible(L1 + '[data-k=al_kind]'), tag + ': A2 · dated today it simply pays the due — the tick the form made goes away'); close()
+    J("A.addEntry({ type: 'make_payment', date: '%s', amount: 500, acc: acc('Cash'), person: '%s', desc: 'QC early payment' })" % (yday, q['late']))
+    ok(J("const o = L.owed(D().ppl['%s']); return [o.payDue, o.overPaid]" % q['late']) == [500, 500], tag + ': A2 · a payment saved before the due leaves the due open (you still owe ৳500)')
+    # A3 + A4 — he owes ৳300 and pays ৳1,000: the extra is allocated (here: income), and the typed due is income when received
+    a0 = allT(); open_add('Expense'); typ('receive_payment'); fill('amount', '1000'); pick('acc', 'Cash'); pick('person', 'QC Customer'); fill('desc', 'QC customer pays'); pg.wait_for_timeout(100)
+    ok(pg.is_checked(L1 + '[data-k=alloc]') and num(pg.input_value(L1 + '[data-k=al_d0]')) == 300 and num(pg.input_value(L1 + '[data-k=al_new]')) == 700 and 'more than the dues' in pg.inner_text(L1 + '[data-f=alloc] .hint'),
+       tag + ': A3 · he owes ৳300 and pays ৳1,000: ৳300 goes to the due, and the form asks where the other ৳700 goes')
+    ok([o.strip() for o in pg.locator(L1 + '[data-k=al_kind] option').all_inner_texts()] == ['Income — new sale or work', 'Payment on account (advance)', 'A loan from QC Customer'], tag + ': A3 · the choices for money received: income, on account, or a loan from him')
+    save(); a1 = allT(); o = J("const o = L.owed(D().ppl['%s']); return [o.recvDue, o.payDue, o.net]" % q['cust'])
+    ok(abs(a1['inc'] - a0['inc'] - 1000) < 0.01 and abs(a1['nw'] - a0['nw'] - 700) < 0.01 and o == [0, 0, 0], tag + ': A3 + A4 · ৳1,000 is income (the ৳300 due now that it is received, and the ৳700), nothing is owed either way')
+    nav('income'); pg.click('.chip[data-p=all]'); pg.wait_for_timeout(100); txt = pg.inner_text('#main')
+    ok('Payments received' in txt and 'QC customer pays' in txt and abs(kpi('Net income') - a1['inc']) < 0.01, tag + ': A4 · the Income page lists it (“Payments received”) and its total is the Dashboard’s')
+    # A5 — a deposit that gives back more than was put in: the profit is income
+    J("const id = A.addSaving('dep', { name: 'QC DPS', principal: 1000, acc: acc('Cash'), opened: U.today() }).id; A.withdrawSaving(id, { amount: 1200, acc: acc('Cash'), date: U.today(), desc: 'QC DPS closed' }); const id2 = A.addSaving('fdr', { name: 'QC FDR', principal: 1000, acc: acc('Cash'), opened: U.today() }).id; A.withdrawSaving(id2, { amount: 900, acc: acc('Cash'), date: U.today(), desc: 'QC FDR broken' });")
+    a2 = allT(); ok(abs(a2['inc'] - a1['inc'] - 200) < 0.01 and abs(a2['exp'] - a1['exp'] - 100) < 0.01 and abs(a2['nw'] - a1['nw'] - 100) < 0.01, tag + ': A5 · ৳1,200 back from a ৳1,000 deposit is ৳200 income; ৳900 back from a ৳1,000 FDR is a ৳100 expense')
+    find('QC DPS closed'); ok('Profit — counted as income' in pg.inner_text(L1 + '.sh-b'), tag + ': A5 · the withdrawal’s page shows the principal and the profit'); close()
+    nav('expense'); pg.click('.chip[data-p=all]'); pg.wait_for_timeout(100); ok('Losses (deposit, investment)' in pg.inner_text('#main') and 'QC FDR broken' in pg.inner_text('#main') and abs(kpi('Total expense') - a2['exp']) < 0.01, tag + ': A5 · the loss is on the Expense page, and its total is the Dashboard’s')
+    # A6 — an investment: more than the capital taken out is profit; closed with capital in it is a loss
+    J("A.addInvestment({ name: 'QC land', capital: 5000 }); A.addInvestment({ name: 'QC shop share', capital: 4000 });")
+    a2 = allT()
+    nav('investments'); pg.click('#main [data-a=addEntry][data-type=capital_withdrawal]'); pg.wait_for_timeout(120); pick('inv', 'QC land'); fill('amount', '6000'); pick('acc', 'Cash'); fill('desc', 'QC land sold'); pg.wait_for_timeout(80); hint = pg.inner_text(L1 + '[data-f=inv] .hint')
+    ok('Capital still in it: ৳5,000' in hint and '৳1,000 beyond it' in hint and 'profit' in hint, tag + ': A6 · taking out more than the capital: the form says the ৳1,000 beyond it will be counted as profit'); save()
+    a3 = allT(); ok(abs(a3['inc'] - a2['inc'] - 1000) < 0.01 and abs(a3['nw'] - a2['nw'] - 1000) < 0.01 and J("const v = S.list('inv').find(x => x.name === 'QC land'); return [D().inv[v.id].cap, D().inv[v.id].profit]") == [0, 1000], tag + ': A6 · the capital stops at ৳0 and the ৳1,000 is profit (income)')
+    pg.click('#main [data-a=editInv]:has-text("QC shop share")'); pg.wait_for_timeout(120); pg.click(L1 + '[data-f=st] .seg [data-v=Closed]'); pg.wait_for_timeout(80); hint = pg.inner_text(L1 + '[data-f=st] .hint')
+    ok('৳4,000' in hint and 'still in it' in hint and 'loss' in hint, tag + ': A6 · closing an investment that still holds ৳4,000 warns that it will be counted as a loss'); save()
+    a4 = allT(); ok('counted as a loss' in (pg.text_content('#toast') or '') and abs(a4['exp'] - a3['exp'] - 4000) < 0.01 and abs(a4['nw'] - a3['nw'] + 4000) < 0.01, tag + ': A6 · closed: net worth is ৳4,000 lower and the ৳4,000 is an expense — nothing vanishes unseen')
+    ok('lost ৳4,000' in pg.inner_text('#main [data-a=editInv]:has-text("QC shop share")'), tag + ': A6 · the investment’s card says what was lost')
+    nav('expense'); pg.click('.chip[data-p=all]'); pg.wait_for_timeout(100); row = '#main .row.tx:has-text("Closed with capital still in it — QC shop share")'
+    ok(pg.locator(row).count() == 1 and abs(kpi('Total expense') - a4['exp']) < 0.01, tag + ': A6 · the loss is listed on the Expense page'); pg.click(row); pg.wait_for_timeout(120)
+    ok('QC shop share' in pg.inner_text(L1 + '.sh-h') and 'Lost when it was closed' in pg.inner_text(L1 + '.sh-b'), tag + ': A6 · tapping it opens the investment'); pg.click(L1 + '[data-f=st] .seg [data-v=Active]'); save()
+    ok(abs(allT()['exp'] - a3['exp']) < 0.01, tag + ': A6 · made Active again, the loss is taken away')
+    # A7 — an account that still holds money cannot be hidden
+    aid = J("return A.addAccount({ name: 'QC old bank', type: 'bank', balance: 7000 }).id"); a5 = allT()
+    pg.evaluate("id => { const b = document.createElement('button'); b.dataset.a = 'editAcc'; b.dataset.id = id; b.id = 'qcEditAcc'; b.style.cssText = 'position:fixed;left:0;bottom:90px;z-index:99999'; b.textContent = 'e'; document.body.appendChild(b); }", aid)
+    pg.click('#qcEditAcc'); pg.wait_for_timeout(120); pg.click(L1 + '[data-f=st] .seg [data-v=Inactive]'); pg.wait_for_timeout(80)
+    ok('still holds' in pg.inner_text(L1 + '[data-f=st] .hint') and '7,000' in pg.inner_text(L1 + '[data-f=st] .hint'), tag + ': A7 · hiding an account that holds ৳7,000: the form says to move the money first'); save()
+    ok(pg.is_visible(L1 + '.ferr') and 'still holds' in pg.inner_text(L1 + '.ferr') and J("return S.get('acc', '%s').st" % aid) == 'Active' and abs(allT()['nw'] - a5['nw']) < 0.01, tag + ': A7 · it is not saved: the account stays active and net worth is unchanged'); close()
+    ok(J("A.addTransfer({ date: U.today(), from: '%s', to: acc('Cash'), amount: 7000 }); const r = A.updateMaster('acc', '%s', { st: 'Inactive' }), e = A.addEntry({ type: 'income', date: U.today(), amount: 5, acc: '%s' }); return [!!r.ok, /inactive/.test(e.error || '')]" % (aid, aid, aid)) == [True, True] and abs(allT()['nw'] - a5['nw']) < 0.01,
+       tag + ': A7 · emptied by a transfer it can be hidden, and a hidden account takes no new entries')
+    pg.evaluate("document.getElementById('qcEditAcc').remove()")
+    # A8 — Shopping history follows the entries
+    sb = J("const c = S.list('cat').find(x => x.name === 'Food' && !x.parent).id, it = ['QC rice', 'QC oil'].map((n, k) => { const x = A.shopAdd(n).item; A.shopUpdate(x.id, { price: 500 + k * 100, cat: c, checked: true }); return x.id; }); const b = A.shopCheckout({ itemIds: it, type: 'paid', date: U.today(), acc: acc('Cash') }, true).batchId; A.editEntry(S.get('shop', it[0]).txn, { type: 'expense', date: U.today(), amount: 900, acc: acc('Cash'), cat: c, desc: 'QC rice', reason: 'price was wrong' }); return { b, it }")
+    nav('shopping'); pg.click('#main [data-a=shopHist]'); pg.wait_for_timeout(150); cardS = L1 + '.card:has-text("QC rice")'
+    ok('৳1,500' in pg.inner_text(cardS + ' h3') and '৳900' in pg.inner_text(cardS + ' .row:has-text("QC rice")') and 'Edited' in pg.inner_text(cardS + ' .row:has-text("QC rice")') and 'follow the entries' in pg.inner_text(cardS), tag + ': A8 · an item’s entry edited from ৳500 to ৳900: the history shows ৳900 and the purchase total ৳1,500')
+    J("A.reverseEntry(S.get('shop', '%s').txn)" % sb['it'][1]); pg.wait_for_timeout(200)
+    ok('৳900' in pg.inner_text(cardS + ' h3') and 'Reversed' in pg.inner_text(cardS + ' .row:has-text("QC oil")') and '৳600' not in pg.inner_text(cardS + ' .row:has-text("QC oil")'), tag + ': A8 · the other item reversed: it is marked Reversed and left out of the total (৳900)')
+    rc = J("const Sh = await import('./js/share.js'); const d = Sh.docShop('%s'); return [d.data.total, d.data.paid, d.table.rows.map(r => r[1].s).join('|')]" % sb['b'])
+    ok(rc[0] == 900 and rc[1] == 900 and 'reversed — not in the total' in rc[2], tag + ': A8 · the shared receipt of that purchase says the same'); close()
+    pg.fill('[data-i=fQ]', '') if pg.locator('[data-i=fQ]').count() else None
+
+    # --- Refresh: the button at the top, and pulling the page down
+    nav('entries'); pg.evaluate("window.scrollTo(0, 0)"); before = pg.text_content('#title')
+    ok(pg.get_attribute('#sync', 'aria-label') == 'Refresh', tag + ': the button at the top is named Refresh')
+    pg.click('#sync'); ok(pg.evaluate("document.getElementById('sync').classList.contains('rf')"), tag + ': tapping Refresh turns the arrows while it works')
+    pg.wait_for_timeout(900); ok(pg.text_content('#title') == before and 'Refreshed' in (pg.text_content('#toast') or '') and not pg.evaluate("document.getElementById('sync').classList.contains('rf')"), tag + ': it stays on the same page and says "Refreshed"')
+    SW = """async ([x0, y0, x1, y1]) => { const el = document.elementFromPoint(x0, y0), mk = (x, y) => new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+      const fire = (type, x, y) => el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [mk(x, y)], changedTouches: [mk(x, y)] }));
+      fire('touchstart', x0, y0); for (let i = 1; i <= 10; i++) { fire('touchmove', x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10); await new Promise(r => setTimeout(r, 10)); }
+      const c = document.getElementById('ptr').className; fire('touchend', x1, y1); return c; }"""
+    if mobile:
+        pg.wait_for_timeout(1700); pg.evaluate("document.getElementById('toast').textContent = ''")
+        c = pg.evaluate(SW, [200, 300, 200, 520]); ok('go' in c, tag + ': pulling the page down shows the refresh mark, ready to let go'); pg.wait_for_timeout(900)
+        ok('Refreshed' in (pg.text_content('#toast') or '') and pg.evaluate("document.getElementById('ptr').className") == '', tag + ': letting go refreshes, and the mark goes away')
+        pg.wait_for_timeout(1700); pg.evaluate("document.getElementById('toast').textContent = ''")
+        c = pg.evaluate(SW, [200, 300, 200, 350]); pg.wait_for_timeout(500); ok('go' not in c and 'Refreshed' not in (pg.text_content('#toast') or ''), tag + ': a short pull does nothing')
+        c = pg.evaluate(SW, [300, 300, 80, 320]); ok(c == '', tag + ': a sideways swipe is not a pull')
+        open_add('Expense'); c = pg.evaluate(SW, [200, 200, 200, 420]); ok(c == '', tag + ': with a form open, pulling does not refresh'); pg.click('.layer:last-child .xbtn'); pg.wait_for_timeout(100)
+        ok(pg.evaluate("getComputedStyle(document.body).overscrollBehaviorY") == 'contain', tag + ': the browser\'s own pull-to-reload is off, so the app is not reloaded')
 
     # --- Back button
     nav('people'); pg.go_back(); pg.wait_for_timeout(150); ok(pg.text_content('#title') != 'Debts & Credits', tag + ': Back leaves the page')
