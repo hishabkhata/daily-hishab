@@ -9,7 +9,7 @@
 // person's page, render draws a receipt; openShare shows the picture with Share… / Save picture.
 import { S, getD, get, list, setting } from './store.js';
 import { standing, personStatement, typeLabel, isLive, IN_TYPES, symOf, accCur } from './ledger.js';
-import { user, autoDesc } from './actions.js';
+import { user, autoDesc, shopBatchView } from './actions.js';
 import { money, units, num, r2, today, isDate, shortDate } from './util.js';
 import { ICON } from './pages.js';            // (pages.js loads this file too: ICON is only read when a picture is drawn)
 import { acts, sheet, toast, h, ic, $ } from './ui.js';
@@ -77,9 +77,10 @@ export function docEntry(id) {
 // ---------------------------------------------------------------- 3. a shopping purchase (one checkout)
 export function docShop(batchId) {
   const b = get('shopb', batchId); if (!b) return null;
-  const me = myName(), them = nameOf('ppl', b.person), items = list('shop').filter(i => i.batch === b.id && i.st === 'P').sort((x, y) => num(x.sort) - num(y.sort)), rate = num(b.rate) || 1;
-  const gone = i => { const t = S.B.tx[i.txn]; return !t || !isLive(t); }, price = i => r2(num(i.priceBdt) + num(i.disc) * rate);
-  const live = items.filter(i => !gone(i)), gross = r2(live.reduce((s, i) => s + price(i), 0)), disc = r2(live.reduce((s, i) => s + num(i.disc) * rate, 0)), total = r2(gross - disc), paid = r2(live.reduce((s, i) => s + num(i.paidBdt), 0)), due = r2(total - paid);
+  // the receipt is drawn from the entries as they stand now (shopBatchView): an edited price is followed, a reversed item is not in the total
+  const V = shopBatchView(batchId), me = myName(), them = nameOf('ppl', b.person), items = V.items, rate = V.rate;
+  const gone = i => i.reversed, price = i => r2(i.reversed ? num(i.was) : i.price + i.disc);
+  const gross = V.gross, disc = V.disc, total = V.total, paid = V.paid, due = V.due;
   const sums = [];
   if (disc > 0) sums.push({ k: 'Subtotal', v: money(gross) }, { k: 'Discount', v: '− ' + money(disc) });
   sums.push({ k: 'Total', v: money(total), big: 1 });
@@ -92,7 +93,7 @@ export function docShop(batchId) {
   return { file: 'Shopping ' + (them ? them + ' ' : '') + b.date, share: 'Shopping — ' + (them ? them + ' · ' : '') + dmy(b.date) + ' · ' + items.length + (items.length === 1 ? ' item' : ' items') + ' · ' + money(total), data: { me, them, total, paid, due, disc, items: items.length },
     intro: 'The receipt of this purchase: every item with its price, the discount, the total, what was paid and what is still owed. Your notes and the categories are not in it.',
     kicker: 'কেনাকাটা  ·  SHOPPING RECEIPT', title: them ? 'Bought from ' + them : 'Shopping', sub: dmy(b.date) + '  ·  ' + items.length + (items.length === 1 ? ' item' : ' items') + '  ·  ' + me,
-    top: [{ type: 'banner', big: money(total), text: b.type === 'paid' ? 'Fully paid' : b.type === 'credit' ? 'On credit — ' + money(due) + ' still owed' : 'Partly paid — ' + money(due) + ' still owed', tone: due > 0 ? 'neg' : 'pos' }],
+    top: [{ type: 'banner', big: money(total), text: V.allReversed ? 'Reversed — this purchase is not counted' : V.type === 'paid' ? 'Fully paid' : V.type === 'credit' ? 'On credit — ' + money(due) + ' still owed' : 'Partly paid — ' + money(due) + ' still owed', tone: due > 0 || V.allReversed ? 'neg' : 'pos' }],
     table: { title: 'Items', again: 'Items', empty: 'No items',
       cols: [{ label: '#', w: 40 }, { label: 'Item', flex: 1 }, { label: 'Price', w: 130, a: 'right' }],
       rows: items.map((i, n) => [{ t: String(n + 1), c: 't2', mid: 1 }, { t: i.name, s: [i.qty ? 'Qty ' + i.qty : '', gone(i) ? 'reversed — not in the total' : ''].filter(Boolean).join(' · '), mid: !(i.qty || gone(i)) }, { t: money(price(i)), mid: 1, c: gone(i) ? 't3' : '' }]) },

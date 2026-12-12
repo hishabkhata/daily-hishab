@@ -11,7 +11,7 @@
 //   net   settlement: amount netted off   ·   principal: deposit withdrawal
 //   kind  'fee' (service fee of entry `link`) | 'emi' (card interest / processing fee)
 //   st    '' live | 'R' reversed | 'X' replaced by an edit
-import { num, r2, lc, byDateDesc, byDateAsc, MAIN } from './util.js';
+import { num, r2, lc, ymd, byDateDesc, byDateAsc, MAIN } from './util.js';
 
 export const INCOME_TYPES = ['income', 'profit_received', 'fdr_interest'];
 export const EXPENSE_TYPES = ['expense', 'credit_purchase'];
@@ -31,7 +31,8 @@ export const TYPE_LABEL = {
   add_receivable: 'Add Receivable', add_payable: 'Add Payable', receive_payment: 'Receive Payment', make_payment: 'Make Payment',
   advance_payment: 'Advance Payment', pay_bill: 'Pay Bill', new_investment: 'New Investment', profit_received: 'Profit Received',
   capital_withdrawal: 'Capital Withdrawal', new_deposit: 'New Deposit', deposit_withdrawal: 'Deposit / FDR Withdrawal', new_fdr: 'New FDR',
-  fdr_interest: 'FDR Interest', adjustment: 'Adjustment', opening_balance: 'Opening Balance', settlement: 'Net Settlement'
+  fdr_interest: 'FDR Interest', adjustment: 'Adjustment', opening_balance: 'Opening Balance', settlement: 'Net Settlement',
+  capital_loss: 'Investment loss'              // not an entry: the capital still in an investment when it was closed (derive → D.invLoss)
 };
 export const typeLabel = t => TYPE_LABEL[t] || String(t || '').replace(/_/g, ' ');
 const PERSON_MAP = {
@@ -95,11 +96,7 @@ export function derive(B) {
       if (amt > 0) { bump(D.prj, t.prj, 'inc', amt); if (t.fx && t.fx.c === 'USD') bump(D.prj, t.prj, 'incUsd', t.fx.a); }
       else bump(D.prj, t.prj, 'exp', abs);
     }
-    if (INV_TYPES.indexOf(type) >= 0 && t.inv) {
-      if (type === 'new_investment') bump(D.inv, t.inv, 'cap', abs);
-      else if (type === 'profit_received') bump(D.inv, t.inv, 'profit', abs);
-      else bump(D.inv, t.inv, 'cap', -abs);
-    }
+    if (type === 'profit_received' && t.inv) bump(D.inv, t.inv, 'profit', abs);
     if ((type === 'loan_repay_received' || type === 'loan_repay_paid') && t.link) bump(D.loan, t.link, 'paid', abs);
     if (type === 'fdr_interest' && t.link) bump(D.fdr, t.link, 'interest', abs);
   });
@@ -126,11 +123,70 @@ export function derive(B) {
     D.feeKind[f.id] = INCOME_TYPES.indexOf(p.type) >= 0 ? 'income' : (p.type === 'transfer' && accCur(B, p.acc) !== 'BDT') ? 'withdraw' : 'cost';
   });
   D.live.sort(byDateDesc);
+  // INVESTMENTS, oldest entry first (on one date, money put in comes before money taken out): a Capital Withdrawal takes
+  // the capital back. What is taken beyond the capital still in it is not capital — it is profit (D.invGain: counted as
+  // income, like Profit Received), so the capital never goes below 0.
+  D.invGain = {}; D.invLoss = {};
+  D.live.filter(t => t.inv && D.inv[t.inv] && (t.type === 'new_investment' || t.type === 'capital_withdrawal'))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.type === 'new_investment' ? 0 : 1) - (b.type === 'new_investment' ? 0 : 1) || byDateAsc(a, b)))
+    .forEach(t => { const v = D.inv[t.inv], a = Math.abs(num(t.amt));
+      if (t.type === 'new_investment') { v.cap = r2(v.cap + a); return; }
+      const back = Math.min(a, v.cap), gain = r2(a - back); v.cap = r2(v.cap - back);
+      if (gain > 0.004) { D.invGain[t.id] = gain; v.profit = r2(v.profit + gain); } });
+  // An investment that is CLOSED with capital still in it: that capital is lost — an expense on the day it was closed.
+  // (It is not an entry: it follows the status, so making the investment Active again takes the loss away.)
+  each('inv', v => { const c = D.inv[v.id].cap; if (v.st !== 'Closed' || !(c > 0.004)) return; const date = /^\d{4}-\d{2}-\d{2}$/.test(v.closed || '') ? v.closed : ymd(new Date(num(v.u) || Date.now()));
+    D.invLoss[v.id] = { date, amount: c, t: { id: 'IL' + v.id, type: 'capital_loss', date, desc: 'Closed with capital still in it — ' + v.name, amt: -c, inv: v.id, cat: '', sub: '', acc: '', person: '', prj: '', syn: 1 } }; });
   D.fxv = fxValuation(B, D);
   D.bdt = t => { const v = D.fxv[t.id]; return v && INCOME_TYPES.indexOf(t.type) >= 0 && isLive(t) ? v.value : num(t.amt); };
   D.isIncomeCharge = t => { const k = D.feeKind[t.id]; return k === 'income' || k === 'withdraw'; };
   D.prjOf = t => t.prj || (D.parentOf[t.id] && D.parentOf[t.id].prj) || '';
+  matchDues(B, D);
   return D;
+}
+
+// ---------------------------------------------------------------- dues and payments, matched one by one
+// Every person's entries are gone through oldest first (on one date: what is booked comes before what is paid).
+//   · Add Payable / a purchase on credit (বাকি) / Add Receivable open a DUE (with its project, if it has one).
+//   · A Make Payment / Receive Payment is taken off the dues that are open ON ITS DATE: those of its own project first,
+//     then the person's other dues, the oldest first. So a payment entered without the project still clears the
+//     project's due (and is not counted a second time), and a payment can never clear a due that is booked later.
+//   · What a payment has left after the open dues is its EXTRA: money for something new. It is an expense (Make Payment)
+//     or an income (Receive Payment) of its own project or of none — never a loan, never money owed back, and never set
+//     against a later due. (The entry form asks where an extra goes — the Allocate rule — and saves that part as an
+//     entry of that kind, so a plain payment with an extra is rare.)
+//   · A net settlement takes the same amount off both sides' dues. (One made by an old version may have gone further;
+//     that part — the spill — lowers the loans, as it did then.)
+// D.match = { E: {entry id: {parts: [{prj, k: 'cp' | 'ap' | 'ar', a}], extra}},   what each payment was matched with
+//             P: {person id: {pay: [open dues I owe], rec: [open dues owed to me]}},
+//             rows: {person id: [the statement, oldest first]} }
+// and D.ppl[id].o = { dr, dp: dues open each way · sr, sp: settlement spill · or, op: extras so far } for owed().
+const DUE_UP = { add_receivable: 1, add_payable: 1, credit_purchase: 1, loan_given: 1, loan_received: 1 };
+function matchDues(B, D) {
+  const P = {}, E = {}, rows = {};
+  const st = id => P[id] || (P[id] = { pay: [], rec: [], dr: 0, dp: 0, lr: 0, lp: 0, sr: 0, sp: 0, or: 0, op: 0 });
+  const take = (L, want, prj) => { const parts = [];
+    for (let pass = 0; pass < 2 && want > 0.004; pass++) for (const l of L) { if (want <= 0.004) break; if (l.left <= 0 || (pass === 0) !== (l.prj === prj)) continue;
+      const m = Math.min(l.left, want); l.left = r2(l.left - m); want = r2(want - m); parts.push({ prj: l.prj, k: l.k, a: m }); }
+    while (L.length && L[0].left <= 0) L.shift();
+    return { parts, got: r2(parts.reduce((x, y) => x + y.a, 0)), rest: r2(Math.max(0, want)) }; };
+  const snap = s => ({ a: r2(s.dr + Math.max(0, Math.max(0, s.lr) - s.sr)), l: r2(s.dp + Math.max(0, Math.max(0, s.lp) - s.sp)) });
+  const rank = t => (DUE_UP[t.type] ? 0 : t.type === 'settlement' ? 1 : 2);
+  D.live.filter(t => t.person && D.ppl[t.person]).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : rank(a) - rank(b) || byDateAsc(a, b))).forEach(t => {
+    const s = st(t.person), a = r2(Math.abs(num(t.amt))), pj = D.prjOf(t), was = snap(s); let over = 0;
+    if (t.type === 'credit_purchase') { const due = r2(a - Math.min(num(t.paid), a)); if (due > 0) { s.pay.push({ prj: pj, k: 'cp', left: due, date: t.date }); s.dp = r2(s.dp + due); } }
+    else if (t.type === 'add_payable') { if (a > 0) { s.pay.push({ prj: pj, k: 'ap', left: a, date: t.date }); s.dp = r2(s.dp + a); } }
+    else if (t.type === 'add_receivable') { if (a > 0) { s.rec.push({ prj: pj, k: 'ar', left: a, date: t.date }); s.dr = r2(s.dr + a); } }
+    else if (t.type === 'make_payment') { const m = take(s.pay, a, pj); s.dp = r2(s.dp - m.got); s.op = r2(s.op + m.rest); over = m.rest; E[t.id] = { parts: m.parts, extra: m.rest }; }
+    else if (t.type === 'receive_payment') { const m = take(s.rec, a, pj); s.dr = r2(s.dr - m.got); s.or = r2(s.or + m.rest); over = m.rest; E[t.id] = { parts: m.parts, extra: m.rest }; }
+    else if (t.type === 'settlement') { const n = num(t.net); if (n > 0) { const y = take(s.pay, n, ''), x = take(s.rec, n, ''); s.dp = r2(s.dp - y.got); s.dr = r2(s.dr - x.got); s.sp = r2(s.sp + y.rest); s.sr = r2(s.sr + x.rest); } }
+    else if (t.type === 'loan_given') s.lr = r2(s.lr + a); else if (t.type === 'loan_repay_received') s.lr = r2(s.lr - a);
+    else if (t.type === 'loan_received') s.lp = r2(s.lp + a); else if (t.type === 'loan_repay_paid') s.lp = r2(s.lp - a);
+    const now = snap(s);
+    (rows[t.person] || (rows[t.person] = [])).push({ t, dA: r2(now.a - was.a), dL: r2(now.l - was.l), over: r2(over), net: r2(now.a - now.l) });
+  });
+  for (const id in D.ppl) { const s = P[id]; D.ppl[id].o = s ? { dr: s.dr, dp: s.dp, sr: s.sr, sp: s.sp, or: s.or, op: s.op } : { dr: 0, dp: 0, sr: 0, sp: 0, or: 0, op: 0 }; }
+  D.match = { E, P, rows };
 }
 
 // ---------------------------------------------------------------- $ income is worth the ৳ actually received
@@ -180,7 +236,7 @@ export function fxValuation(B, D) {
 export function balances(B, D) {
   const r = { cash: 0, bankMfs: 0, walletBdt: 0, otherBdt: 0, foreign: {}, foreignBdt: 0, cc: 0, inv: 0, prof: 0, rec: 0, pay: 0, dep: 0, fdr: 0 };
   for (const id in D.acc) {
-    const a = B.acc[id]; if (a.st === 'Inactive') continue;
+    const a = B.acc[id];                    // an inactive account is counted too: the money in it is still yours
     const b = D.acc[id], c = accCur(B, id), bdt = c === 'BDT' ? b : b * rateOf(B, c);
     if (a.type === 'cc') { r.cc += bdt; continue; }
     if (c !== 'BDT') { r.foreign[c] = r2((r.foreign[c] || 0) + b); r.foreignBdt += bdt; continue; }
@@ -196,19 +252,25 @@ export function balances(B, D) {
   return r;
 }
 
-// What is owed each way with one person, from the totals in D.ppl (recv and pay hold dues and loans together).
+// What is owed each way with one person (D.ppl[id]: the dues still open come from the matching above; the loans from
+// the loan totals).
 // A PAYMENT IS NOT A LOAN — neither a repayment of one, nor a new one.
-//   · Receive Payment / Make Payment are taken off the dues. A loan is lowered only by its own Loan Repayment entries.
-//   · What is paid beyond the dues is simply a payment (Make Payment: an expense). It does not lower a loan, and it
-//     does not turn into money the other side owes back: paying someone ৳500 for work does not make them owe you ৳500.
+//   · Receive Payment / Make Payment are taken off the dues open on their date. A loan is lowered only by its own Loan
+//     Repayment entries.
+//   · What is paid beyond the dues is simply a payment (Make Payment: an expense; Receive Payment: an income). It does
+//     not lower a loan, it does not turn into money the other side owes back — paying someone ৳500 for work does not
+//     make them owe you ৳500 — and it is not set against a due that is booked later.
 //     (overPaid / overRecv say how much went beyond the dues, for the note on the person's page; no balance uses them.)
 //   · A net settlement sets dues against dues. (One made by an older version may have gone further; that part is
-//     taken off the loans, as it was then, so no balance changes.)
+//     taken off the loans, as it was then.)
 // asset / liab = what is owed to you / by you: dues still open + loans still open. recv / pay are the same two
 // figures under the names the pages use; net = recv − pay. The Dashboard, the balance sheet, Debts & Credits and
 // the person's own page all show these, so they always agree.
 export function owed(p) {
-  p = p || {}; const S = num(p.stl);
+  p = p || {};
+  if (p.o) { const o = p.o, rl = r2(Math.max(0, Math.max(0, num(p.lrecv)) - o.sr)), pl = r2(Math.max(0, Math.max(0, num(p.lpay)) - o.sp)), as = r2(o.dr + rl), li = r2(o.dp + pl);
+    return { recvDue: o.dr, recvLoan: rl, overRecv: o.or, payDue: o.dp, payLoan: pl, overPaid: o.op, asset: as, liab: li, recv: as, pay: li, net: r2(as - li) }; }
+  const S = num(p.stl);                    // plain totals with no matching (not a person of the book): the same rule without dates
   const side = (tot, loan) => { loan = num(loan); const d = num(tot) + S - loan, a = Math.max(0, d); return { due: r2(Math.max(0, a - S)), loan: r2(Math.max(0, Math.max(0, loan) - Math.max(0, S - a))), over: r2(Math.max(0, -d)) }; };
   const r = side(p.recv, p.lrecv), y = side(p.pay, p.lpay), asset = r2(r.due + r.loan), liab = r2(y.due + y.loan);
   return { recvDue: r.due, recvLoan: r.loan, overRecv: r.over, payDue: y.due, payLoan: y.loan, overPaid: y.over, asset, liab,
@@ -217,15 +279,7 @@ export function owed(p) {
 // One person's statement, oldest first: after each entry, what is owed each way by the same rule (owed) —
 // dA / dL = how the entry moved what they owe you / what you owe them · over = the part of a payment beyond the dues ·
 // net = the balance after it (+ they owe you). The person's page shows it, and the shared picture is drawn from it.
-export function personStatement(B, D, personId) {
-  const MOVE = { add_receivable: ['recv', 1], loan_given: ['recv', 1], receive_payment: ['recv', -1], loan_repay_received: ['recv', -1], add_payable: ['pay', 1], loan_received: ['pay', 1], make_payment: ['pay', -1], loan_repay_paid: ['pay', -1] };
-  const c = { recv: 0, pay: 0, lrecv: 0, lpay: 0, stl: 0 }; let was = owed(c);
-  return D.live.filter(t => t.person === personId).sort(byDateAsc).map(t => { const a = Math.abs(num(t.amt)), m = MOVE[t.type], l = LOAN_MAP[t.type];
-    if (t.type === 'credit_purchase') c.pay += a - Math.min(num(t.paid), a); else if (m) c[m[0]] += m[1] * a; if (l) c[l[0]] += l[1] * a;
-    if (t.type === 'settlement') { c.recv -= num(t.net); c.pay -= num(t.net); c.stl += num(t.net); }
-    const o = owed(c), dA = r2(o.asset - was.asset), dL = r2(o.liab - was.liab), over = t.type === 'make_payment' ? r2(a + dL) : t.type === 'receive_payment' ? r2(a + dA) : 0; was = o;
-    return { t, dA, dL, over, net: o.net }; });
-}
+export function personStatement(B, D, personId) { return (D.match.rows[personId] || []).slice(); }
 // Where you stand with one person: what is owed both ways and their open loans.
 export function standing(B, D, personId) {
   const o = owed(D.ppl[personId]), loans = [];
@@ -236,19 +290,21 @@ export function standing(B, D, personId) {
 // ---------------------------------------------------------------- project profit: one calculation for Projects and Tax
 // Income / Profit count when received. Add Receivable counts when booked; the later Payment Received is not counted
 // again. Expense / Pay Bill / Advance count when paid. Add Payable / বাকি count when booked; the later Make Payment
-// is not counted again. A Make Payment with nothing owed is a cost. Charges on project income are kept apart.
+// is not counted again — whether or not that payment was entered with the project (matchDues). The part of a payment
+// that is not for a due (its extra) is a cost / an income of the payment's own project. Charges on project income are kept apart.
 export function projectEvents(B, D) {
   if (D._pev) return D._pev;
-  const ev = [], owe = {}, due = {};
+  const ev = [], M = D.match.E, extra = (t, a) => (M[t.id] ? M[t.id].extra : a);
   D.live.filter(t => t.type !== 'transfer' && D.prjOf(t)).slice().sort(byDateAsc).forEach(t => {
-    const pj = D.prjOf(t), who = pj + '|' + (t.person || ''), a = Math.abs(D.bdt(t)), e = { pj, date: t.date, inc: 0, cost: 0, chg: 0 }, kind = D.feeKind[t.id];
+    const pj = D.prjOf(t), a = Math.abs(D.bdt(t)), e = { pj, date: t.date, inc: 0, cost: 0, chg: 0 }, kind = D.feeKind[t.id];
     if (kind === 'income' || kind === 'withdraw') e.chg = a;
     else if (t.type === 'income' || t.type === 'profit_received') e.inc = a;
-    else if (t.type === 'add_receivable') { e.inc = a; due[who] = (due[who] || 0) + a; }
-    else if (t.type === 'receive_payment') { const m = Math.min(a, due[who] || 0); due[who] = (due[who] || 0) - m; e.inc = a - m; }
+    else if (t.type === 'capital_withdrawal') e.inc = D.invGain[t.id] || 0;            // only what was taken beyond the capital
+    else if (t.type === 'add_receivable') e.inc = a;
+    else if (t.type === 'receive_payment') e.inc = extra(t, a);                         // what it had left after the dues (see matchDues)
     else if (t.type === 'expense' || t.type === 'pay_bill' || t.type === 'advance_payment') e.cost = a;
-    else if (t.type === 'add_payable' || t.type === 'credit_purchase') { e.cost = a; owe[who] = (owe[who] || 0) + a; }
-    else if (t.type === 'make_payment') { const m2 = Math.min(a, owe[who] || 0); owe[who] = (owe[who] || 0) - m2; e.cost = a - m2; }
+    else if (t.type === 'add_payable' || t.type === 'credit_purchase') e.cost = a;
+    else if (t.type === 'make_payment') e.cost = extra(t, a);
     else return;
     if (e.inc || e.cost || e.chg) ev.push(e);
   });
@@ -274,7 +330,8 @@ export function unassignedCosts(B, D, from, to) {
     .map(t => { const m = t.person && team[t.person]; return { t, guess: m ? Object.keys(m).sort((a, b) => m[b] - m[a])[0] : projects.length === 1 ? projects[0] : '' }; });
 }
 // The name an income is listed under: its category; for investment profit, the investment; else the entry type.
-export const srcLabel = (B, t) => (t.cat && B.cat[t.cat] && !B.cat[t.cat].d && B.cat[t.cat].name) || (t.inv && B.inv[t.inv] && !B.inv[t.inv].d && B.inv[t.inv].name) || typeLabel(t.type);
+export const srcLabel = (B, t) => (t.cat && B.cat[t.cat] && !B.cat[t.cat].d && B.cat[t.cat].name) || (t.inv && B.inv[t.inv] && !B.inv[t.inv].d && B.inv[t.inv].name) ||
+  (t.type === 'receive_payment' ? 'Payments received' : t.type === 'deposit_withdrawal' ? 'Deposit / FDR profit' : typeLabel(t.type));
 // Taxable income for an income year: per income category (no project), per project, and withdrawal charges.
 export function taxNet(B, D, from, to) {
   const R = { cats: {}, projects: {}, wd: 0 };
@@ -288,6 +345,8 @@ export function taxNet(B, D, from, to) {
     if (INCOME_TYPES.indexOf(t.type) >= 0) { cat(catLabel(t)).inc += a; return; }
     if (k === 'income') cat(catLabel(D.parentOf[t.id])).chg += Math.abs(a);
   });
+  const PI = otherIncome(B, D);                      // payments received that are income, deposit profit, investment gain
+  D.live.forEach(t => { if (PI[t.id] && t.date >= from && t.date <= to) cat(catLabel(t)).inc += PI[t.id]; });
   const P = projectTotals(B, D, from, to);
   Object.keys(P).forEach(k => { R.projects[P[k].name] = { inc: P[k].inc, cost: P[k].cost, chg: P[k].chg }; });
   return R;
@@ -302,52 +361,74 @@ export function projectProfits(B, D, from, to) {
   const P = projectTotals(B, D, from, to);
   return Object.keys(P).map(k => ({ id: k, name: P[k].name, inc: r2(P[k].inc), cost: r2(P[k].cost), chg: r2(P[k].chg), profit: r2(P[k].inc - P[k].cost - P[k].chg) })).sort((x, y) => y.profit - x.profit);
 }
-// Payments count as expenses too: Pay Bill, Advance Payment and Make Payment (not those entered for a project).
-// A Make Payment is matched, oldest due first, against the DUES owed to that person, so nothing is counted twice:
+// Payments count as expenses too: Pay Bill, Advance Payment and Make Payment.
+// A Make Payment is matched with the dues owed to that person (matchDues), so nothing is counted twice:
 //   · the part that pays off a purchase on credit (বাকি) is not a second expense — that purchase is already an
-//     expense, in full, on its own date.
+//     expense, in full, on its own date;
+//   · the part that pays off a due of a PROJECT is not an expense here — it is a cost of that project, counted when booked;
+//   · the part that pays off a typed due (Add Payable) with no project is the expense: it counts when it is paid;
+//   · its extra (nothing was owed for it) is an expense too, unless the payment was entered for a project (then a project cost).
 // A payment is never read as a loan repayment: money borrowed is given back with a Loan Repayment entry (which is
 // not an expense, and is what lowers the loan). A Make Payment to someone who lent you money is a payment like any other.
-// Returned for every such entry:  full = what counts as expense (with বাকি purchases counted in full)
-//                                 cash = what counts when only PAID expenses are shown (বাকি purchases counted for the part paid,
-//                                        so the payment that clears the বাকি later counts here)
+// Returned for every such entry that has a part outside the projects:
+//   full = what counts as expense (with বাকি purchases counted in full, on their own date)
+//   cash = what counts when only PAID expenses are shown (বাকি purchases counted for the part paid, so the payment
+//          that clears the বাকি later counts here)
 export const PAY_EXPENSE_TYPES = ['pay_bill', 'advance_payment', 'make_payment'];
 export function payExpense(B, D) {
   if (D._pex) return D._pex;
-  const out = {}, lots = {}, q = t => { const k = D.prjOf(t) + '|' + t.person; return lots[k] || (lots[k] = []); };
-  const take = (L, want) => { const got = { cp: 0, ap: 0 }; for (const l of L) { if (want <= 0.004) break; if (l.left <= 0) continue; const m = Math.min(l.left, want); l.left = r2(l.left - m); want = r2(want - m); got[l.k] = r2(got[l.k] + m); } return got; };
-  D.live.slice().sort(byDateAsc).forEach(t => {
-    const a = Math.abs(D.bdt(t));
-    if (t.type === 'pay_bill' || t.type === 'advance_payment') { out[t.id] = { full: r2(a), cash: r2(a) }; return; }
-    if (!t.person) return;
-    if (t.type === 'credit_purchase') { const due = r2(Math.abs(num(t.amt)) - Math.min(num(t.paid), Math.abs(num(t.amt)))); if (due > 0) q(t).push({ k: 'cp', left: due }); }
-    else if (t.type === 'add_payable') q(t).push({ k: 'ap', left: r2(a) });
-    else if (t.type === 'settlement' && num(t.net) > 0) take(q(t), num(t.net));
-    else if (t.type === 'make_payment') { const x = take(q(t), a); out[t.id] = { full: r2(a - x.cp), cash: r2(a) }; }
+  const out = {}, M = D.match.E;
+  D.live.forEach(t => {
+    const a = r2(Math.abs(D.bdt(t))), own = !D.prjOf(t);
+    if (t.type === 'pay_bill' || t.type === 'advance_payment') { if (own) out[t.id] = { full: a, cash: a }; return; }
+    if (t.type !== 'make_payment') return;
+    const m = M[t.id] || { parts: [], extra: a }; let full = own ? m.extra : 0, cash = full;
+    m.parts.forEach(x => { if (x.prj) return; cash += x.a; if (x.k === 'ap') full += x.a; });
+    if (own || full > 0.004 || cash > 0.004) out[t.id] = { full: r2(full), cash: r2(cash) };
   });
   return (D._pex = out);
 }
-// Open dues with one person, by project ('' = no project) — { pay: {project: open}, rec: {project: open} }.
-// The rules above (and projectEvents) match a payment only with dues of the SAME project: a Make Payment entered for
-// another project, or for none, does not clear them and is counted as a cost of its own. So when a payment is allocated
-// (the Allocate box of the entry form), each due is offered with its project and its part is saved for that project.
-export function duesByProject(B, D, personId) {
-  const pay = {}, rec = {}, add = (o, k, v) => { o[k] = r2(Math.max(0, (o[k] || 0) + v)); };
-  D.live.slice().sort(byDateAsc).forEach(t => {
-    if (t.person !== personId) return; const k = D.prjOf(t), a = Math.abs(num(t.amt));
-    if (t.type === 'credit_purchase') add(pay, k, a - Math.min(num(t.paid), a)); else if (t.type === 'add_payable') add(pay, k, a); else if (t.type === 'make_payment') add(pay, k, -a);
-    else if (t.type === 'add_receivable') add(rec, k, a); else if (t.type === 'receive_payment') add(rec, k, -a);
-    else if (t.type === 'settlement' && num(t.net) > 0) { add(pay, '', -num(t.net)); add(rec, '', -num(t.net)); }
+// Income that is not an Income entry — { entry id: amount } (the mirror of payExpense, and by the same matching):
+//   · Receive Payment: the part that clears a typed due (Add Receivable) with no project counts as income when it is
+//     received — as an Add Payable counts as an expense when it is paid — and so does its extra (nothing was owed for it),
+//     unless the payment was entered for a project (then it is the project's income). A due of a project was counted
+//     by the project when it was booked.
+//   · Deposit / FDR withdrawal: what came back above the principal (the profit).
+//   · Capital Withdrawal: what was taken beyond the capital still in the investment (D.invGain).
+export function otherIncome(B, D) {
+  if (D._oin) return D._oin;
+  const out = {}, M = D.match.E;
+  D.live.forEach(t => {
+    if (t.type === 'receive_payment') { const a = r2(Math.abs(num(t.amt))), m = M[t.id] || { parts: [], extra: a }; let v = D.prjOf(t) ? 0 : m.extra; m.parts.forEach(x => { if (!x.prj && x.k === 'ar') v += x.a; }); if (v > 0.004) out[t.id] = r2(v); }
+    else if (t.type === 'deposit_withdrawal') { const g = savingGain(t); if (g > 0.004) out[t.id] = g; }
+    else if (t.type === 'capital_withdrawal' && D.invGain[t.id] && !D.prjOf(t)) out[t.id] = D.invGain[t.id];
   });
-  return { pay, rec };
+  return (D._oin = out);
+}
+// A deposit / FDR withdrawal: what came back, less the principal that was put in (+ profit, − loss).
+export const savingGain = t => (t && t.type === 'deposit_withdrawal' && num(t.principal) > 0 ? r2(Math.abs(num(t.amt)) - num(t.principal)) : 0);
+// Open dues with one person, by project ('' = no project) — { pay: {project: open}, rec: {project: open} } — as the
+// matching left them. A payment clears the dues of its own project first, then the person's other dues, so when a
+// payment is allocated (the Allocate box of the entry form) each due is offered with its project and its part is
+// saved for that project.
+// asOf (a date): only the dues booked on or before it — a payment dated that day cannot clear a due booked later.
+// payTotal / recTotal = the sums.
+export function duesByProject(B, D, personId, asOf) {
+  const pay = {}, rec = {}, s = D.match.P[personId], add = (o, L) => { let n = 0; L.forEach(l => { if (l.left > 0.004 && (!asOf || l.date <= asOf)) { o[l.prj] = r2((o[l.prj] || 0) + l.left); n = r2(n + l.left); } }); return n; };
+  const payTotal = s ? add(pay, s.pay) : 0, recTotal = s ? add(rec, s.rec) : 0;
+  return { pay, rec, payTotal, recTotal, newest: s ? s.pay.concat(s.rec).reduce((m, l) => (l.left > 0.004 && l.date > m ? l.date : m), '') : '' };
 }
 // opts.credit === false  → leave out what was bought on credit (বাকি) and not paid yet
 // opts.card   === false  → leave out what was bought with a credit card
+// Besides the expense entries and the payments: the loss of a deposit / FDR that gave back less than was put in, and
+// the capital still in an investment when it was closed (loss: true — its `t` is then not a real entry).
 export function expenseRows(B, D, from, to, opts = {}) {
   const rows = [], PX = payExpense(B, D);
   D.live.forEach(t => {
-    if (t.date < from || t.date > to || D.prjOf(t)) return;
+    if (t.date < from || t.date > to) return;
     const pay = PX[t.id];
+    if (D.prjOf(t) && !pay) return;
+    if (t.type === 'deposit_withdrawal') { const g = savingGain(t); if (g < -0.004) rows.push({ t, amount: -g, due: 0, byCard: false, pay: false, loss: true }); return; }
     if (!pay && (EXPENSE_TYPES.indexOf(t.type) < 0 || D.isIncomeCharge(t))) return;
     const byCard = !!(t.acc && B.acc[t.acc] && B.acc[t.acc].type === 'cc');
     let a = Math.abs(D.bdt(t)), due = 0;
@@ -357,23 +438,28 @@ export function expenseRows(B, D, from, to, opts = {}) {
     if (a <= 0) return;
     rows.push({ t, amount: a, due, byCard, pay: !!pay });
   });
+  for (const id in D.invLoss) { const x = D.invLoss[id]; if (x.date >= from && x.date <= to) rows.push({ t: x.t, amount: x.amount, due: 0, byCard: false, pay: false, loss: true }); }
   return rows;
 }
-// rows = income entries that are not for a project · charges = fees on those · projects = each project's net profit
+// rows = income entries that are not for a project, and the other income (otherIncome: other = true) · charges = fees
+// on those · projects = each project's net profit
 export function incomeRows(B, D, from, to) {
-  const rows = [], charges = [];
+  const rows = [], charges = [], PI = otherIncome(B, D);
   D.live.forEach(t => {
-    if (t.date < from || t.date > to || D.prjOf(t)) return;
+    if (t.date < from || t.date > to) return;
+    if (PI[t.id]) { rows.push({ t, amount: PI[t.id], other: true }); return; }
+    if (D.prjOf(t)) return;
     if (INCOME_TYPES.indexOf(t.type) >= 0 && num(t.amt) > 0) rows.push({ t, amount: D.bdt(t) });
     else if (D.isIncomeCharge(t)) charges.push({ t, amount: Math.abs(D.bdt(t)), parent: D.parentOf[t.id], kind: D.feeKind[t.id] });
   });
   return { rows, charges, projects: projectProfits(B, D, from, to) };
 }
-// inc = income that is not for a project, after its charges, + the net profit of every project · exp = expenses that are not for a project
-//       + payments that are expenses (payExp) · rec / pay = payments received and made (loan repayments are not payments)
+// inc = income that is not for a project, after its charges, + the other income (otherIncome) + the net profit of every project
+// exp = expenses that are not for a project + payments that are expenses (payExp) + losses (a deposit that gave back
+//       less, an investment closed with capital in it) · rec / pay = payments received and made (loan repayments are not payments)
 // all = the plain totals with project entries counted as ordinary income and expense, and no payments (how v3 showed them)
 export function periodSummary(B, D, from, to) {
-  let inc = 0, exp = 0, rec = 0, pay = 0, chg = 0, payExp = 0; const all = { inc: 0, exp: 0, chg: 0 }, PX = payExpense(B, D);
+  let inc = 0, exp = 0, rec = 0, pay = 0, chg = 0, payExp = 0, othInc = 0, loss = 0; const all = { inc: 0, exp: 0, chg: 0 }, PX = payExpense(B, D), PI = otherIncome(B, D);
   D.live.forEach(t => {
     if (t.date < from || t.date > to) return;
     const a = D.bdt(t), mine = !D.prjOf(t);
@@ -384,11 +470,14 @@ export function periodSummary(B, D, from, to) {
     }
     else if (t.type === 'receive_payment') { if (!t.so) rec += Math.abs(a); }                    // Received / Paid = payments only, the same figures as the
     else if (t.type === 'make_payment' || t.type === 'pay_bill') { if (!t.so) pay += Math.abs(a); }  // Payments page (not loan repayments; not set-offs: no money moved)
-    if (mine && PX[t.id]) payExp += PX[t.id].full;          // payments that are expenses (see payExpense)
+    else if (t.type === 'deposit_withdrawal') { const g = savingGain(t); if (g < 0) loss -= g; }
+    if (PX[t.id]) payExp += PX[t.id].full;                  // payments that are expenses (see payExpense)
+    if (PI[t.id]) othInc += PI[t.id];                       // payments received that are income, deposit profit, investment gain
   });
-  exp += payExp;
+  for (const id in D.invLoss) { const x = D.invLoss[id]; if (x.date >= from && x.date <= to) loss += x.amount; }
+  exp += payExp + loss; inc += othInc;
   const prj = projectProfits(B, D, from, to).reduce((x, p) => x + p.profit, 0); inc += prj;
-  return { inc: r2(inc), exp: r2(exp), rec: r2(rec), pay: r2(pay), chg: r2(chg), prj: r2(prj), payExp: r2(payExp), net: r2(inc - exp), all: { inc: r2(all.inc), exp: r2(all.exp), chg: r2(all.chg) } };
+  return { inc: r2(inc), exp: r2(exp), rec: r2(rec), pay: r2(pay), chg: r2(chg), prj: r2(prj), payExp: r2(payExp), othInc: r2(othInc), loss: r2(loss), net: r2(inc - exp), all: { inc: r2(all.inc), exp: r2(all.exp), chg: r2(all.chg) } };
 }
 // How many live entries use a master record (it cannot be deleted while any does).
 export function refCount(B, D, coll, id) {

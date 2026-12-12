@@ -23,7 +23,34 @@ acts.plus = () => menu('Add', [[mi('out', 'rd', 'Expense'), () => openEntry({ ty
   [mi('bag', 'bl', 'Shopping list item'), () => { showPage('shopping'); setTimeout(() => { const e = $('#shopNew'); if (e) e.focus(); }, 80); }]]);
 acts.more = () => menu('All pages', NAV.filter(n => ['dashboard', 'shopping', 'entries'].indexOf(n[0]) < 0).map(n => [mi(n[1], n[3], n[2]), () => showPage(n[0])]));
 acts.me = () => showPage('settings');
-acts.syncTap = () => { if (sync.configured() && sync.account()) acts.syncNow(); else showPage('settings'); };
+// REFRESH — the round-arrows button at the top, and a pull down from the top of a page. It brings the book up to date
+// (with Google Drive, when this device is signed in), looks for a newer version of the app, and draws the page again.
+let refreshing = false;
+acts.refresh = async () => {
+  if (refreshing) return; refreshing = true; const b = $('#sync'); b.classList.add('rf');
+  let msg = 'Refreshed ✓', bad = false;
+  try {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+    if (sync.configured() && sync.account()) { const r = await sync.syncNow(); bad = !!r.error; msg = r.error ? r.error : r.offline ? 'You are offline — this is what is saved on this device' : 'Up to date ✓'; }
+    else await new Promise(r => setTimeout(r, 450));              // let the turn of the arrows be seen
+    render();
+  } catch (e) { bad = true; msg = (e && e.message) || 'Could not refresh'; }
+  refreshing = false; b.classList.remove('rf'); toast(msg, bad);
+};
+acts.syncTap = acts.refresh;
+// Pull down to refresh (touch screens): from the top of a page, with no sheet open. The browser's own pull-to-reload is
+// switched off in the CSS, so the page is not loaded again from the start (and the PIN is not asked again).
+{ const ind = document.createElement('div'); ind.id = 'ptr'; ind.setAttribute('aria-hidden', 'true'); ind.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.13-9.36L23 10"/></svg>'; document.body.appendChild(ind);
+  let x0 = 0, y0 = null, pulling = false; const NEED = 64;
+  const atTop = () => (document.scrollingElement || document.documentElement).scrollTop <= 0;
+  const reset = () => { ind.classList.remove('on', 'go', 'drag'); ind.style.transform = ''; pulling = false; };
+  addEventListener('touchstart', e => { y0 = e.touches.length === 1 && atTop() && !layersOpen() && !$('#app').hidden && !refreshing && !e.target.closest('input,textarea,select,#sres') ? e.touches[0].clientY : null; x0 = e.touches[0].clientX; pulling = false; }, { passive: true });
+  addEventListener('touchmove', e => { if (y0 == null) return; const dy = e.touches[0].clientY - y0, dx = Math.abs(e.touches[0].clientX - x0);
+    if (!pulling) { if (dy < -6 || dx > 14 || !atTop()) { y0 = null; return; } if (dy < 14 || dy < dx * 1.5) return; pulling = true; ind.classList.add('on', 'drag'); }      // a sideways swipe (the period chips) or a scroll is not a pull
+    const p = Math.max(0, Math.min((dy - 14) * 0.55, 96)); ind.classList.toggle('go', p >= NEED); ind.style.transform = 'translate(-50%,' + p + 'px) rotate(' + Math.round(p * 3.2) + 'deg)'; }, { passive: true });
+  const end = () => { if (y0 == null) return; y0 = null; if (!pulling) return; const go = ind.classList.contains('go'); ind.classList.remove('drag', 'go');
+    if (!go) { reset(); return; } ind.classList.add('run'); ind.style.transform = 'translate(-50%,' + NEED + 'px)'; acts.refresh().then(() => { ind.classList.remove('run'); reset(); }); };
+  addEventListener('touchend', end); addEventListener('touchcancel', () => { y0 = null; reset(); }); }
 
 // search across the whole book
 const closeSearch = () => { $('#sres').hidden = true; $('#q').value = ''; $('#top').classList.remove('searching'); };

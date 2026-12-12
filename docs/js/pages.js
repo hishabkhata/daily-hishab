@@ -2,7 +2,7 @@
 import { S, get, list, getD } from './store.js';
 import * as A from './actions.js';
 import { pages, acts, inputs, h, sheet, ask, menu, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, pref, setPref, showPage, view, choose, ic, ico, avatar, greeting, hue, bcard } from './ui.js';
-import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, standing, owed, personStatement, srcLabel } from './ledger.js';
+import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, standing, owed, personStatement, srcLabel, savingGain } from './ledger.js';
 import { cardOverview, EMI_MONTHS, installment } from './cards.js';
 import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, byDateAsc, lc, MAIN } from './util.js';
 import { openEntry, accountForm, personForm, prjOpts, setoffForm } from './form.js';
@@ -13,7 +13,7 @@ export const nm = (coll, id) => { const r = S.B[coll][id]; return r && !r.d ? r.
 // (a payment and a loan never share an icon: a payment is a note with an arrow, a loan is a coin handed over, its repayment a turning arrow)
 export const ICON = { income: ['in', 'g'], expense: ['out', 'rd'], credit_purchase: ['later', 'o'], transfer: ['swap', 'bl'], loan_given: ['loan', 'vi'], loan_received: ['loan', 'vi'], loan_repay_received: ['retin', 'vi'], loan_repay_paid: ['retout', 'vi'], add_receivable: ['owed', 'n'], add_payable: ['owe', 'n'],
   receive_payment: ['recv', 'g'], make_payment: ['pay', 'o'], advance_payment: ['adv', 'o'], pay_bill: ['bill', 'o'], new_investment: ['trend', 'bl'], profit_received: ['coins', 'g'], capital_withdrawal: ['trend', 'o'], new_deposit: ['safe', 'bl'], deposit_withdrawal: ['safe', 'g'], new_fdr: ['lock', 'bl'], fdr_interest: ['pct', 'g'],
-  adjustment: ['sliders', 'n'], opening_balance: ['flag', 'n'], settlement: ['swap', 'n'] };
+  adjustment: ['sliders', 'n'], opening_balance: ['flag', 'n'], settlement: ['swap', 'n'], capital_loss: ['trend', 'rd'] };
 const ACC_ICON = { cash: 'cash', bank: 'bank', mfs: 'phone', wallet: 'globe', cc: 'card' }, ACC_KIND = { cash: 'Cash', bank: 'Bank', mfs: 'Mobile banking', wallet: 'Wallet', cc: 'Credit card' };
 // The colour of an account: close to its brand's when the name is a known one (bKash, Nagad, a bank, a wallet…), green for cash,
 // otherwise one of a fixed set. Used lightly: a tint behind the name and the colour of the icon.
@@ -30,15 +30,16 @@ export function amountHtml(t) {
 // One entry in a list, in two parts. Left: what it was; under it the category (or the kind of entry) and the account or person;
 // and, only when there is something to flag, a third line: reversed, edited, part still owed (বাকি), or its project.
 // Right, in its own panel (green for money in, red for money out): the amount and the date.
-export function txRow(t, shown) {
+// shown = the part that is counted on this page, when it is not the whole entry (inc: it is income, shown green)
+export function txRow(t, shown, inc) {
   const B = S.B, cat = nm('cat', t.cat), what = cat ? cat + (t.sub ? ' › ' + nm('cat', t.sub) : '') : typeLabel(t.type), byCard = !!(t.acc && B.acc[t.acc] && B.acc[t.acc].type === 'cc');
   const where = t.type === 'transfer' ? h(nm('acc', t.acc) + ' → ' + nm('acc', t.to)) : [t.acc ? (byCard ? ic('card', 12, 2) : '') + h(nm('acc', t.acc)) : '', t.person ? h(nm('ppl', t.person)) : '', t.inv ? h(nm('inv', t.inv)) : ''].filter(Boolean).join(' · ');
   const due = t.type === 'credit_purchase' ? r2(Math.abs(t.amt) - num(t.paid)) : 0, icon = ICON[t.type] || ['book', 'n'];
   const flags = (t.st === 'R' ? '<span class="tag rd">Reversed</span>' : '') + (t.edited ? '<span class="tag bl">Edited</span>' : '') + (t.so ? '<span class="tag">Set-off · no cash</span>' : '') + (due > 0 ? '<span class="tag o">বাকি ' + money(due) + '</span>' : '') + (t.prj ? '<span class="tag">' + ic('folder', 11, 2) + h(nm('prj', t.prj)) + '</span>' : '');
   const date = shortDate(t.date) + (t.date.slice(0, 4) !== today().slice(0, 4) ? ' ' + t.date.slice(0, 4) : '');
-  const tone = shown !== undefined ? ' t-out' : t.type === 'transfer' || t.type === 'settlement' ? '' : num(t.amt) >= 0 ? ' t-in' : ' t-out';
-  return '<button class="row tx' + tone + (t.st === 'R' ? ' rev' : '') + '" data-a="tx" data-id="' + h(t.id) + '">' + ico(icon[0], icon[1]) + '<div class="m"><div class="t">' + h(t.desc || typeLabel(t.type)) + '</div><div class="d">' + h(what) + (where ? ' · ' + where : '') + '</div>' + (flags ? '<div class="x">' + flags + '</div>' : '') + '</div>' +
-    '<div class="a">' + (shown !== undefined ? '<span class="neg">' + money(-shown) + '</span>' : amountHtml(t)) + '<small class="dt">' + date + '</small></div></button>';
+  const tone = shown !== undefined ? (inc ? ' t-in' : ' t-out') : t.type === 'transfer' || t.type === 'settlement' ? '' : num(t.amt) >= 0 ? ' t-in' : ' t-out';
+  return '<button class="row tx' + tone + (t.st === 'R' ? ' rev' : '') + '" ' + (t.syn ? 'data-a="editInv" data-id="' + h(t.inv) : 'data-a="tx" data-id="' + h(t.id)) + '">' + ico(icon[0], icon[1]) + '<div class="m"><div class="t">' + h(t.desc || typeLabel(t.type)) + '</div><div class="d">' + h(what) + (where ? ' · ' + where : '') + '</div>' + (flags ? '<div class="x">' + flags + '</div>' : '') + '</div>' +
+    '<div class="a">' + (shown !== undefined ? (inc ? '<span class="pos">' + money(shown) + '</span>' : '<span class="neg">' + money(-shown) + '</span>') : amountHtml(t)) + '<small class="dt">' + date + '</small></div></button>';
 }
 const card = (title, body, extra) => '<div class="card"><h3><span>' + title + '</span>' + (extra || '') + '</h3>' + body + '</div>';
 
@@ -59,6 +60,13 @@ acts.tx = el => {
     else if (t.so) x += kv('Paid by', 'Set-off — no money moved');
     if (t.fx) x += kv('Foreign amount', units(t.fx.a, symOf(B, t.fx.c).trim()) + ' @ ' + MAIN.sym + t.fx.r + ' = ' + money(Math.abs(t.amt)));
     if (t.type === 'credit_purchase') x += kv('Paid now', money(t.paid)) + kv('Still owed (বাকি)', money(due), 'neg');
+    // how it was counted: a payment against the dues open on its date; a withdrawal against what was put in
+    const mt = live && (t.type === 'make_payment' || t.type === 'receive_payment') ? D.match.E[id] : null;
+    if (mt) { const out = t.type === 'make_payment', byP = {}; mt.parts.forEach(q => { byP[q.prj] = r2((byP[q.prj] || 0) + q.a); });
+      Object.keys(byP).forEach(k => { x += kv('Cleared dues' + (k ? ' · ' + h(nm('prj', k)) : ''), money(byP[k])); });
+      if (mt.extra > 0.004) x += kv(mt.parts.length ? 'Beyond the dues' : 'Not for a due', money(mt.extra) + ' — ' + (t.prj ? (out ? 'a cost' : 'income') + ' of the project' : out ? 'an expense' : 'income'), out ? 'neg' : 'pos'); }
+    if (live && t.type === 'deposit_withdrawal' && num(t.principal) > 0) { const g = savingGain(t); x += kv('Principal put in', money(t.principal)); if (Math.abs(g) > 0.004) x += kv(g > 0 ? 'Profit — counted as income' : 'Loss — counted as an expense', money(Math.abs(g)), g > 0 ? 'pos' : 'neg'); }
+    if (live && t.type === 'capital_withdrawal' && D.invGain[id]) x += kv('Capital taken back', money(Math.abs(num(t.amt)) - D.invGain[id])) + kv('Beyond the capital — profit (income)', money(D.invGain[id]), 'pos');
     if (t.person) x += kv('Person', '<button class="lnk" data-a="party" data-id="' + h(t.person) + '">' + h(nm('ppl', t.person)) + '</button>');
     if (t.prj) x += kv('Project', h(nm('prj', t.prj))); if (t.inv) x += kv('Investment', h(nm('inv', t.inv)));
     if (t.ref) x += kv('Reference', h(t.ref)); if (t.note) x += kv('Notes', h(t.note));
@@ -207,12 +215,14 @@ pages.income = { title: 'Income', render() {
     (prj.length ? '<div class="kw"><div class="card bk"><div class="bkh"><span><b>Project profit</b><small>' + prj.length + (prj.length === 1 ? ' project' : ' projects') + ' · counted as income</small></span><span class="bkt"><small>Net profit</small><b class="' + (prjTot >= 0 ? 'pos' : 'neg') + '">' + money(prjTot) + '</b></span></div><div class="rows" id="incPrj">' +
       prj.map(p => '<button class="row tx ' + (p.profit >= 0 ? 't-in' : 't-out') + '" data-a="prj" data-id="' + h(p.id) + '">' + ico('folder', p.profit >= 0 ? 'g' : 'rd') + '<div class="m"><div class="t">' + h(p.name) + '</div><div class="x"><span class="tag g">Income ' + money(p.inc) + '</span><span class="tag rd">Costs ' + money(p.cost) + '</span>' + (p.chg ? '<span class="tag o">Charges ' + money(p.chg) + '</span>' : '') + '</div></div><div class="a"><span class="' + (p.profit >= 0 ? 'pos' : 'neg') + '">' + money(p.profit) + '</span><small class="dt">' + (p.profit >= 0 ? 'net profit' : 'net loss') + '</small></div></button>').join('') +
       '</div></div><div class="kn">Only a project\'s net profit in this period counts as income. Its own income and costs are listed under Projects.</div></div>' : '') +
-    card('Income entries', paged('inc', I.rows.map(x => x.t).sort(byDateDesc), t => txRow(t), 'No income in this period'));
+    card('Income entries', paged('inc', I.rows.slice().sort((a, b) => byDateDesc(a.t, b.t)), x => txRow(x.t, x.other ? x.amount : undefined, true), 'No income in this period')) +
+    (I.rows.some(x => x.other) ? '<div class="kn">Also income: a payment received (the part that is not for a project’s due), the profit of a deposit or FDR, and what is taken out of an investment beyond its capital.</div>' : '');
 } };
 
 // ---------------------------------------------------------------- Expense
 // Payments (Pay Bill, Advance Payment, Make Payment) are expenses too — except the part of a Make Payment that clears a
-// বাকি purchase already counted, or pays back a loan (ledger.payExpense).
+// বাকি purchase or a project's due already counted (ledger.payExpense). Losses are listed too: a deposit / FDR that gave
+// back less than was put in, and the capital still in an investment when it was closed.
 // Personal expenses only: anything entered for a project is a cost of that project and is listed under Projects.
 // One tick box, on by default: "Show bought on credit (বাকি and credit card)".
 // Off → only what was actually PAID is counted: the unpaid part of a credit purchase (বাকি) is left out, and so is
@@ -220,7 +230,7 @@ pages.income = { title: 'Income', render() {
 pages.expense = { title: 'Expense', render() {
   const B = S.B, D = getD(), r = range('exp'), show = pref('expOnCredit', true);
   const full = expenseRows(B, D, r.from, r.to, {}), rows = show ? full : expenseRows(B, D, r.from, r.to, { credit: false, card: false }), by = {};
-  let tot = 0, payTot = 0; rows.forEach(x => { tot += x.amount; if (x.pay) payTot += x.amount; const k = nm('cat', x.t.cat) || (x.pay ? typeLabel(x.t.type) : 'Other'); by[k] = (by[k] || 0) + x.amount; });
+  let tot = 0, payTot = 0; rows.forEach(x => { tot += x.amount; if (x.pay) payTot += x.amount; const k = nm('cat', x.t.cat) || (x.pay ? typeLabel(x.t.type) : x.loss ? 'Losses (deposit, investment)' : 'Other'); by[k] = (by[k] || 0) + x.amount; });
   const onCredit = full.reduce((a, x) => a + x.due, 0), byCard = full.reduce((a, x) => a + (x.byCard ? x.amount - x.due : 0), 0), all = full.reduce((a, x) => a + x.amount, 0);
   const prjCost = r2(projectProfits(B, D, r.from, r.to).reduce((a, p) => a + p.cost + p.chg, 0));
   return periodBar('exp') + '<div class="card" style="display:flex;gap:6px 22px;flex-wrap:wrap;padding:8px 14px"><label class="chk"><input type="checkbox" data-c="expOnCredit"' + (show ? ' checked' : '') + '> Show bought on credit (বাকি and credit card)</label>' +

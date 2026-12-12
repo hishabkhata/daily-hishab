@@ -3,7 +3,7 @@ import { S, get, list, getD, setting } from './store.js';
 import * as A from './actions.js';
 import { form, toast, h, acts } from './ui.js';
 import { accCur, rateOf, symOf, currencies, standing, owed, duesByProject, typeLabel, INV_TYPES, isLive, OWNER } from './ledger.js';
-import { num, r2, money, today, units, MAIN } from './util.js';
+import { num, r2, money, today, units, isDate, niceDate, MAIN } from './util.js';
 import * as ads from './ads.js';
 
 const SPECIAL = ['new_deposit', 'new_fdr', 'deposit_withdrawal', 'fdr_interest', 'loan_given', 'loan_received', 'loan_repay_received', 'loan_repay_paid'];
@@ -64,12 +64,18 @@ export function investmentForm(name, done, id) {
   const figures = () => { const d = getD().inv[id] || { cap: 0, profit: 0 }, g = num((get('inv', id) || {}).gain), tx = getD().live.filter(t => t.inv === id && INV_TYPES.indexOf(t.type) >= 0);
     return '<div class="card" style="margin:2px 0 10px"><div class="kv"><span>Capital put in</span><span><b>' + money(d.cap) + '</b></span></div><div class="kv"><span>Profit received</span><span class="pos"><b>' + money(d.profit) + '</b></span></div>' +
       (g ? '<div class="kv"><span>Worth today (valuation set earlier)</span><span><b>' + money(d.cap + g) + '</b></span></div>' : '') +
+      (getD().invLoss[id] ? '<div class="kv"><span>Lost when it was closed (' + h(niceDate(getD().invLoss[id].date)) + ')</span><span class="neg"><b>' + money(getD().invLoss[id].amount) + '</b></span></div>' : '') +
       '<div class="hint">These amounts cannot be typed here. They come from the entries below: to change one, open the entry and tap Edit — or add a new one from the Investments page (Put in · Profit · Take out).</div></div>' +
       '<div class="sec" style="margin:6px 2px 8px">Entries (' + tx.length + ')</div><div class="rows">' + (tx.map(t => '<button type="button" class="row" data-a="tx" data-id="' + h(t.id) + '"><div class="m"><div class="t">' + h(t.desc || typeLabel(t.type)) + '</div><div class="d">' + h(typeLabel(t.type)) + ' · ' + h(t.date) + '</div></div><div class="a">' + money(Math.abs(num(t.amt))) + '</div></button>').join('') || '<div class="empty">No entries yet</div>') + '</div>'; };
   const F = form({ title: x ? 'Investment — ' + x.name : 'Add investment', values: { name: x ? x.name : name || '', capital: '', st: x ? x.st || 'Active' : 'Active' }, focus: 'name',
     fields: [{ k: 'name', label: 'Name', req: true }, { k: 'capital', label: 'Capital already invested (no cash moves)', type: 'num', show: () => !x, hint: () => 'Saved as a “New Investment” entry, which can be edited later like any entry.' },
-      { k: 'st', label: 'Status', type: 'seg', opts: [['Active', 'Active'], ['Closed', 'Closed']], show: () => !!x }, { k: 'fig', type: 'html', show: () => !!x, html: figures }],
-    onSubmit: (v, FF) => { const r = x ? A.updateMaster('inv', id, { name: v.name, st: v.st }) : A.addInvestment(v); if (r.error) return r.error; FF.close(); toast('Saved ✓'); if (done) done(r.id); } });
+      { k: 'st', label: 'Status', type: 'seg', opts: [['Active', 'Active'], ['Closed', 'Closed']], show: () => !!x,
+        // closing with capital still in it: that capital is lost. Said here, before it is saved.
+        hint: v => { const cap = x ? r2((getD().inv[id] || { cap: 0 }).cap) : 0, was = x ? (get('inv', id) || {}).st || 'Active' : 'Active';
+          return v.st === 'Closed' && was !== 'Closed' && cap > 0.004 ? '<span class="neg"><b>' + money(cap) + '</b> of capital is still in it.</span> Closing it counts that as a <b>loss</b> (an expense, dated today). If money came back, record it first: Investments → Take out.'
+            : v.st !== 'Closed' && was === 'Closed' && getD().invLoss[id] ? 'Made active again, the loss of ' + money(getD().invLoss[id].amount) + ' is taken away.' : ''; } },
+      { k: 'fig', type: 'html', show: () => !!x, html: figures }],
+    onSubmit: (v, FF) => { const r = x ? A.updateMaster('inv', id, { name: v.name, st: v.st }) : A.addInvestment(v); if (r.error) return r.error; FF.close(); toast(r.loss ? 'Closed — ' + money(r.loss) + ' counted as a loss' : 'Saved ✓'); if (done) done(r.id); } });
   if (x) F.L.onData = () => F.refresh();          // an entry edited from the list: the figures here follow
 }
 export function accountForm(done, id, presetType) {
@@ -82,7 +88,9 @@ export function accountForm(done, id, presetType) {
       { k: 'balance', label: v => (v.type === 'cc' ? 'Amount owed now (enter as minus, e.g. -5000)' : 'Opening balance'), type: 'num', show: () => !a, ph: '0' },
       { k: 'limit', label: 'Credit limit', type: 'num', half: true, show: v => v.type === 'cc' }, { k: 'sday', label: 'Statement day (1–31)', type: 'num', half: true, show: v => v.type === 'cc' },
       { k: 'dday', label: 'Payment due day (1–31)', type: 'num', half: true, show: v => v.type === 'cc', hint: () => 'The bill is worked out from these two days.' },
-      { k: 'st', label: 'Status', type: 'seg', opts: [['Active', 'Active'], ['Inactive', 'Hidden']], show: () => !!a }],
+      { k: 'st', label: 'Status', type: 'seg', opts: [['Active', 'Active'], ['Inactive', 'Hidden']], show: () => !!a,
+        hint: v => { const b = a ? r2(getD().acc[id]) : 0; return a && v.st === 'Inactive' && (a.st || 'Active') !== 'Inactive' && Math.abs(b) > 0.004 ? '<span class="neg">It still ' + (a.type === 'cc' && b < 0 ? 'owes' : 'holds') + ' <b>' + units(Math.abs(b), symOf(S.B, accCur(S.B, id))) + '</b>.</span> ' + (a.type === 'cc' && b < 0 ? 'Pay the card first.' : 'Move the money to another account (Transfer) first.') + ' An account can be hidden when it is empty.'
+          : v.st === 'Inactive' ? 'A hidden account takes no new entries. Its old entries stay.' : ''; } }],
     onSubmit: (v, F) => { const r = a ? A.updateMaster('acc', id, v) : A.addAccount(v); if (r.error) return r.error; F.close(); toast('Saved ✓'); if (done) done(r.id); } });
 }
 
@@ -190,24 +198,30 @@ export function openEntry(pre = {}) {
   const feeSym = () => sym(isTr() ? fromCur() : bdtOnly() ? 'BDT' : v.cur);
   const typeOf = () => (edit ? (edit.type === 'credit_purchase' ? 'expense' : edit.type) : '');
   // ALLOCATE — one payment, several things. A Make Payment (or Receive Payment) with someone who has open dues or an open
-  // loan has a tick box "Allocate". Not ticked, it is a plain payment: taken off the dues, the rest a payment, a loan
-  // untouched. Ticked, the user says where the money goes: so much to the dues, so much to each loan (a Loan Repayment —
-  // a loan is lowered only here, by the user's own choice), and the rest for new work or a service (an Expense; for a
-  // payment received: an Income). Each part is saved as an entry of its own (A.saveParts).
+  // loan has a tick box "Allocate". Not ticked, it is a plain payment: taken off the dues, a loan untouched. Ticked, the
+  // user says where the money goes: so much to the dues, so much to each loan (a Loan Repayment — a loan is lowered only
+  // here, by the user's own choice), and the rest for new work or a service (an Expense; for a payment received: an
+  // Income). Each part is saved as an entry of its own (A.saveParts).
+  // EXTRA MONEY IS ALWAYS ALLOCATED: when the amount is more than the dues open on the date of the payment — also when
+  // nothing is owed at all — the box ticks itself and stays ticked, and the user chooses where the extra ("the rest")
+  // goes. So no money is left as a payment for nothing.
   // The dues are offered by project (ledger.duesByProject): a due booked for a project is cleared by a payment for that
   // project, so each dues line is saved for its own project. The Project box of the form is for the new work (the rest).
   const AL = ['al_l0', 'al_l1', 'al_l2', 'al_l3'], AD = ['al_d0', 'al_d1', 'al_d2', 'al_d3'], paying = () => t() === 'make_payment';
   const alSt = () => (!edit && v.person && (paying() || t() === 'receive_payment') ? standing(B, getD(), v.person) : null);
-  const alDue = () => { const s = alSt(); return s ? (paying() ? s.payDue : s.recvDue) : 0; };
+  // the dues a payment of this date can clear: those booked on or before it (a payment never clears a due booked later)
   let alMemo = null;
-  const alDues = () => { const tot = alDue(); if (!(tot > 0)) return []; const D = getD(), key = v.person + '|' + t();
-    if (!alMemo || alMemo.D !== D || alMemo.key !== key) { const m = duesByProject(B, D, v.person)[paying() ? 'pay' : 'rec'];
-      let rows = Object.keys(m).filter(k => m[k] > 0.004).map(k => ({ k, open: Math.min(m[k], tot), name: k ? (get('prj', k) || {}).name || 'project' : '' })).sort((a, b) => (a.k ? 1 : 0) - (b.k ? 1 : 0) || a.name.localeCompare(b.name));
-      if (!rows.length) rows = [{ k: '', open: tot, name: '' }];
-      alMemo = { D, key, rows: rows.slice(0, AD.length) }; }
-    return alMemo.rows; };
+  const alBy = () => { const D = getD(), key = v.person + '|' + t() + '|' + v.date; if (!alMemo || alMemo.D !== D || alMemo.key !== key) { const by = alSt() ? duesByProject(B, D, v.person, isDate(v.date) ? v.date : '') : { pay: {}, rec: {}, payTotal: 0, recTotal: 0 };
+      const m = by[paying() ? 'pay' : 'rec'], tot = paying() ? by.payTotal : by.recTotal;
+      const rows = Object.keys(m).filter(k => m[k] > 0.004).map(k => ({ k, open: Math.min(m[k], tot), name: k ? (get('prj', k) || {}).name || 'project' : '' })).sort((a, b) => (a.k ? 1 : 0) - (b.k ? 1 : 0) || a.name.localeCompare(b.name));
+      // more projects than there are lines: only what the lines hold can be given to the dues here
+      alMemo = { D, key, rows: rows.slice(0, AD.length), tot: r2(rows.slice(0, AD.length).reduce((a, x) => a + x.open, 0)), later: alSt() ? r2((paying() ? alSt().payDue : alSt().recvDue) - tot) : 0 }; }
+    return alMemo; };
+  const alDue = () => alBy().tot, alDues = () => alBy().rows;
   const alLoans = () => { const s = alSt(); return s ? s.loans.filter(l => l.type === (paying() ? 'received' : 'given')).slice(0, AL.length) : []; };
-  const canAlloc = () => v.cur === 'BDT' && (alDue() > 0 || alLoans().length > 0), alOn = () => !!v.alloc && canAlloc();
+  const alExtra = () => (alSt() && v.cur === 'BDT' ? r2(Math.abs(num(v.amount)) - alDue()) : 0), mustAlloc = () => alExtra() > 0.004;
+  const canAlloc = () => !!alSt() && v.cur === 'BDT' && (alDue() > 0 || alLoans().length > 0 || mustAlloc()), alOn = () => canAlloc() && (!!v.alloc || mustAlloc());
+  let alAuto = false;                           // the box was ticked by the form (an extra), not by the user
   const alDueSum = () => r2(alDues().reduce((a, x, i) => a + num(v[AD[i]]), 0));
   const alUsed = () => r2(alDueSum() + alLoans().reduce((a, l, i) => a + num(v[AL[i]]), 0)), alRest = () => r2(num(v.amount) - alUsed());
   let alTouched = false;
@@ -218,8 +232,14 @@ export function openEntry(pre = {}) {
   const restCatType = () => (paying() ? 'expense' : 'income'), restHasCat = () => alOn() && (v.al_kind === 'exp' || (v.al_kind === 'adv' && paying()));
   // filled in at first: the dues (those of the project chosen in the Project box before the others); a loan only when the user types it
   const alFill = F => { let left = Math.min(Math.abs(num(v.amount)), alDue()); const rows = alDues(), order = rows.map((x, i) => i).sort((a, b) => (rows[b].k && rows[b].k === v.prj ? 1 : 0) - (rows[a].k && rows[a].k === v.prj ? 1 : 0)), val = {};
+    const set = F ? F.set : (k, x) => { v[k] = x; };
     order.forEach(i => { const m = Math.min(rows[i].open, left); val[i] = m; left = r2(left - m); });
-    AD.forEach((k, i) => F.set(k, val[i] || '')); AL.forEach(k => F.set(k, '')); alTouched = false; };
+    AD.forEach((k, i) => set(k, val[i] || '')); AL.forEach(k => set(k, '')); alTouched = false; };
+  // an extra ticks the box, and it stays ticked while there is one; the tick the form made goes away with the extra
+  const alSync = F => { const set = F ? F.set : (k, x) => { v[k] = x; };
+    if (mustAlloc()) { if (!v.alloc) { alAuto = true; set('alloc', true); if (!v.al_cat && paying()) { v.al_cat = v.cat; v.al_sub = v.sub; } alFill(F); } }
+    else if (alAuto && v.alloc) { alAuto = false; set('alloc', false); } };
+  alSync(null); v.al_new = alOn() ? alRest() : '';
   let lastAcc = v.acc;
   form({
     title: edit ? 'Edit Entry' : 'Add Entry', submit: edit ? 'Save Edit' : 'Save', values: v, focus: edit ? 'reason' : 'amount',
@@ -248,16 +268,20 @@ export function openEntry(pre = {}) {
       { k: 'srate', label: 'Rate % a year', type: 'num', half: true, show: () => ['new_deposit', 'new_fdr', 'loan_given', 'loan_received'].indexOf(t()) >= 0 },
       { k: 'maturity', label: 'Maturity date', type: 'date', half: true, show: () => t() === 'new_deposit' || t() === 'new_fdr' },
       { k: 'due', label: 'Due date', type: 'date', half: true, show: () => t() === 'loan_given' || t() === 'loan_received' },
-      { k: 'cat', label: () => (alOn() ? 'Category of the dues payment' : 'Category'), type: 'pick', half: true, show: hasCat, opts: () => catOpts(catType()), add: catAdd(catType) },
-      { k: 'sub', label: 'Sub-Category', type: 'pick', half: true, none: '— None —', show: hasCat, opts: () => subOpts(catType(), v.cat),
+      { k: 'cat', label: () => (alOn() ? 'Category of the dues payment' : 'Category'), type: 'pick', half: true, show: () => hasCat() && !(alOn() && !(alDue() > 0)), opts: () => catOpts(catType()), add: catAdd(catType) },
+      { k: 'sub', label: 'Sub-Category', type: 'pick', half: true, none: '— None —', show: () => hasCat() && !(alOn() && !(alDue() > 0)), opts: () => subOpts(catType(), v.cat),
         add: { label: '+ Add Sub-Category', fn: (x, vv, done) => quickCat(catType(), v.cat || null, x, done) } },
-      { k: 'inv', label: 'Investment', type: 'pick', show: shIn, req: shIn, opts: invOpts, add: { label: '+ Add investment', fn: (x, vv, done) => investmentForm(x, done) } },
+      { k: 'inv', label: 'Investment', type: 'pick', show: shIn, req: shIn, opts: invOpts, add: { label: '+ Add investment', fn: (x, vv, done) => investmentForm(x, done) },
+        hint: () => { if (t() !== 'capital_withdrawal' || !v.inv || !getD().inv[v.inv]) return ''; const r = !bdtOnly() && v.cur !== 'BDT' ? num(v.rate) : 1, a = r2(Math.abs(num(v.amount)) * r), cap = r2(getD().inv[v.inv].cap + (edit && edit.type === 'capital_withdrawal' && edit.inv === v.inv ? Math.abs(num(edit.amt)) - (getD().invGain[edit.id] || 0) : 0));
+          return 'Capital still in it: <b>' + money(cap) + '</b>.' + (a > cap + 0.004 ? ' The ' + money(a - cap) + ' beyond it is not capital — it will be counted as <b>profit</b> (income).' : ''); } },
       { k: 'person', type: 'pick', none: '— None —', show: hasPerson, opts: personOpts, add: { label: '+ Add person', fn: (x, vv, done) => personForm(x, done) },
         label: () => (shIn() ? 'Partner / Person (optional)' : 'Person / Organization' + (isBaki() || PERSON_REQ.indexOf(t()) >= 0 ? '' : ' (optional)')), req: () => isBaki() || PERSON_REQ.indexOf(t()) >= 0 },
       { k: 'pinfo', type: 'html', show: () => !!v.person && hasPerson(), html: () => { const s = alSt(); return standingHtml(v.person) + (s && s.recv > 0 && s.pay > 0 ? '<button type="button" class="btn s w" style="margin:-4px 0 10px;height:auto;min-height:34px;white-space:normal;padding:6px 10px" data-fa="setoff">Set off — reduce what ' + h(whoName()) + ' owes you by what you owe (no cash)</button>' : ''); } },
       { k: 'alloc', type: 'check', text: 'Allocate — choose what this payment is for', show: canAlloc,
-        hint: () => (alOn() ? 'Type how much goes where. What is left is “the rest” — choose below where it goes.'
-          : 'Not ticked: ' + (alDue() > 0 ? 'it is taken off the dues (' + money(alDue()) + '); anything more is a plain payment.' : 'it is a plain payment.') + (alLoans().length ? ' A loan is not repaid.' : '')) }]
+        hint: () => (mustAlloc() ? '<b>' + money(alExtra()) + '</b> of this ' + (alDue() > 0 ? 'is more than the dues' + (alBy().later > 0.004 ? ' open on this date' : '') + ' (' + money(alDue()) + ')' : 'is not for a due' + (alBy().later > 0.004 ? ' open on this date' : ' — nothing is owed')) + '. Choose below where it goes: extra money is always allocated.'
+          : alOn() ? 'Type how much goes where. What is left is “the rest” — choose below where it goes.'
+            : 'Not ticked: it is taken off the dues (' + money(alDue()) + ').' + (alLoans().length ? ' A loan is not repaid.' : '')) +
+          (alBy().later > 0.004 ? '<br><span class="mut">' + money(alBy().later) + ' more is owed, booked after this date — a payment cannot clear a due that is booked later. Change the date to pay it.</span>' : '') }]
       .concat(AD.map((k, i) => ({ k, type: 'num', ph: '0', show: () => alOn() && !!alDues()[i],
         label: () => { const x = alDues()[i]; if (!x) return ''; const many = alDues().length > 1 || !!x.k; return (paying() ? 'To the dues I owe' : 'To the dues owed to me') + (many ? ' · ' + (x.k ? x.name + ' (project)' : 'no project') : '') + ' — ' + money(x.open) + ' open'; } })))
       .concat(AL.map((k, i) => ({ k, type: 'num', ph: '0', label: () => { const l = alLoans()[i]; return l ? 'Loan repayment — ' + l.name + ' — ' + money(l.left) + ' left' : ''; }, show: () => alOn() && !!alLoans()[i] })), [
@@ -293,9 +317,11 @@ export function openEntry(pre = {}) {
       if (k === 'link' && v.link && t().indexOf('loan_repay') === 0) { const l = get('loan', v.link); if (l) v.person = l.person; }
       // Allocate: filled in when it is ticked, and again when the amount or the person changes — until the user types a split of their own
       if (AD.indexOf(k) >= 0 || AL.indexOf(k) >= 0) alTouched = true;
+      if (k === 'alloc') { if (!v.alloc && mustAlloc()) { v.alloc = true; F.set('alloc', true); toast('Extra money is always allocated — choose where the rest goes.', true); } else alAuto = false; }
+      else alSync(F);
       if (k === 'alloc' && v.alloc && !v.al_cat && paying()) { v.al_cat = v.cat; v.al_sub = v.sub; }                      // the rest starts with the category already chosen
       if (k === 'al_sub' && v.al_sub) { const s2 = get('cat', v.al_sub); if (s2 && s2.parent !== v.al_cat) F.set('al_cat', s2.parent); }
-      if (alOn() && (k === 'alloc' || k === 'person' || k === 'type' || k === 'cur' || ((k === 'amount' || k === 'prj') && !alTouched))) alFill(F);
+      if (alOn() && (k === 'alloc' || k === 'person' || k === 'type' || k === 'cur' || k === 'date' || ((k === 'amount' || k === 'prj') && !alTouched))) alFill(F);
       v.al_new = alOn() ? alRest() : '';
     },
     onSubmit: (vv, F) => {

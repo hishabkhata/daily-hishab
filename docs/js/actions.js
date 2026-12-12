@@ -56,8 +56,10 @@ function commit(b, keep) {
 // Notes and Reference are kept on every type of entry (loans, deposits and FDR used to drop them)
 const text3 = d => ({ note: str(d.note), ref: str(d.ref) });
 
+// An inactive account takes no new entries. (self = the entry being edited: it may stay on the account it is already on.)
+const dormant = (id, self) => { const a = id ? get('acc', id) : null; return a && a.st === 'Inactive' && !(self && (self.acc === id || self.to === id)) ? '“' + a.name + '” is inactive. Make it active again (Accounts), or choose another account.' : ''; };
 // Check and normalise what the Add Entry form (or the shopping checkout) sends.
-function buildBasic(d) {
+function buildBasic(d, self) {
   d = d || {};
   const B = S.B, type = str(d.type);
   if (BASIC_TYPES.indexOf(type) < 0) return err('Unsupported type: ' + type);
@@ -66,6 +68,7 @@ function buildBasic(d) {
   const noCash = !!d.noCash && (type === 'receive_payment' || type === 'make_payment');
   let acct = noCash ? '' : str(d.acc); const person = str(d.person), prj = str(d.prj), inv = str(d.inv), cur = noCash ? 'BDT' : str(d.cur).toUpperCase() || 'BDT';
   if (acct && !get('acc', acct)) return err('Account not found');
+  if (dormant(acct, self)) return err(dormant(acct, self));
   if (person && !get('ppl', person)) return err('Person not found');
   if (prj && !get('prj', prj)) return err('Project not found');
   const entered = num(d.amount), signed = SIGNED_TYPES.indexOf(type) >= 0;
@@ -110,13 +113,14 @@ export function addEntry(d) {
   const b = buildBasic(d); if (b.error) return b;
   return batch(() => { const row = commit(b, { row: d.id ? { id: d.id } : null }).row; return ok({ id: row.id }); });
 }
-function buildTransfer(d) {
+function buildTransfer(d, self) {
   d = d || {};
   const B = S.B, from = str(d.from), to = str(d.to), amt = Math.abs(num(d.amount)), fee = Math.max(0, num(d.fee));
   if (!isDate(d.date)) return err('Invalid date');
   if (!from || !to) return err('Select both accounts');
   if (from === to) return err('Same account');
   if (!get('acc', from) || !get('acc', to)) return err('Account not found');
+  if (dormant(from, self) || dormant(to, self)) return err(dormant(from, self) || dormant(to, self));
   if (amt <= 0) return err('Enter amount');
   const fc = accCur(B, from), tc = accCur(B, to), rate = num(d.rate);
   let recv = amt, r = fc === 'BDT' ? 1 : rateOf(B, fc);
@@ -138,11 +142,12 @@ export function addTransfer(d) {
 // ------------------------------------------------------------------ deposits, FDR, loans
 const validAcc = a => !a || !!get('acc', a);
 const creator = (coll, id) => list('tx').find(t => t.link === id && OWNER[t.type] === coll && isLive(t));
-function buildSaving(kind, d) {
+function buildSaving(kind, d, self) {
   d = d || {}; const fdr = kind === 'fdr', name = str(d.name), p = Math.abs(num(d.principal));
   if (!name) return err('Enter a name');
   if (p <= 0) return err('Enter the principal amount');
   if (!validAcc(d.acc)) return err('Account not found');
+  if (dormant(str(d.acc), self)) return err(dormant(str(d.acc), self));
   if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ' + MAIN.sym.trim() + ' account');
   const opened = isDate(d.opened) ? d.opened : isDate(d.date) ? d.date : today(), f = feeOf(d, str(d.acc));
   return { rec: [fdr ? 'fdr' : 'dep', { name, bank: str(d.bank), principal: p, rate: num(d.rate), opened, maturity: isDate(d.maturity) ? d.maturity : '' }, fdr ? 'FDR' : 'DEP'],
@@ -159,6 +164,7 @@ function buildWithdraw(id, d, self) {
   const mine = !!self && self.type === 'deposit_withdrawal' && self.link === id;
   if (D[coll][id].status !== 'Active' && !mine) return err('It is not active');
   if (!d.acc || !get('acc', d.acc)) return err('Select the account that receives the money');
+  if (dormant(d.acc, self)) return err(dormant(d.acc, self));
   const cr = creator(coll, id), principal = mine ? (cr ? Math.abs(num(cr.amt)) : num(self.principal)) : D[coll][id].principal, amt = Math.abs(num(d.amount)) || principal, name = get(coll, id).name, f = feeOf(d, str(d.acc));
   return { t: Object.assign({ date: isDate(d.date) ? d.date : today(), desc: str(d.desc) || (coll === 'fdr' ? 'FDR Encashed: ' : 'Deposit Withdrawal: ') + name, type: 'deposit_withdrawal', acc: d.acc, amt, principal, link: id, fee: f.fee, feeCat: f.feeCat }, text3(d)), feeFx: f.feeFx };
 }
@@ -166,10 +172,11 @@ export function withdrawSaving(id, d) {
   const b = buildWithdraw(id, d); if (b.error) return b;
   return batch(() => { commit(b); return ok(); });
 }
-function buildInterest(id, d) {
+function buildInterest(id, d, self) {
   d = d || {}; if (!get('fdr', id)) return err('FDR not found');
   const amt = Math.abs(num(d.amount)); if (amt <= 0) return err('Enter amount');
   if (!d.acc || !get('acc', d.acc)) return err('Select the account');
+  if (dormant(d.acc, self)) return err(dormant(d.acc, self));
   const f = feeOf(d, str(d.acc));
   return { t: Object.assign({ date: isDate(d.date) ? d.date : today(), desc: str(d.desc) || 'FDR Interest: ' + get('fdr', id).name, type: 'fdr_interest', acc: d.acc, amt, link: id, fee: f.fee, feeCat: f.feeCat }, text3(d)), feeFx: f.feeFx };
 }
@@ -177,12 +184,13 @@ export function fdrInterest(id, d) {
   const b = buildInterest(id, d); if (b.error) return b;
   return batch(() => { commit(b); return ok(); });
 }
-function buildLoan(d) {
+function buildLoan(d, self) {
   d = d || {}; const name = str(d.name), amt = Math.abs(num(d.amount)), person = str(d.person), type = d.type === 'received' ? 'received' : 'given';
   if (!name) return err('Enter loan name');
   if (amt <= 0) return err('Enter amount');
   if (!person || !get('ppl', person)) return err('Select a person');
   if (!validAcc(d.acc)) return err('Account not found');
+  if (dormant(str(d.acc), self)) return err(dormant(str(d.acc), self));
   if (d.acc && accCur(S.B, d.acc) !== 'BDT') return err('Choose a ' + MAIN.sym.trim() + ' account');
   const date = isDate(d.date) ? d.date : today(), f = feeOf(d, str(d.acc));
   return { rec: ['loan', { name, type, person, amount: amt, date, due: isDate(d.due) ? d.due : '', rate: num(d.rate) }, 'LN'],
@@ -198,6 +206,7 @@ function buildRepay(id, d, self) {
   if (D.loan[id].status !== 'Active' && !mine) return err('Loan is not active');
   if (d.noCash) d = Object.assign({}, d, { acc: '', fee: 0 });      // repaid by a set-off: no account is touched
   if (!validAcc(d.acc)) return err('Account not found');
+  if (dormant(str(d.acc), self)) return err(dormant(str(d.acc), self));
   const amt = Math.abs(num(d.amount)), left = r2(num(l.amount) - D.loan[id].paid + (mine ? Math.abs(num(self.amt)) : 0));
   if (amt <= 0) return err('Enter amount');
   if (amt > left + 0.005) return err('Repayment exceeds the remaining ' + left);
@@ -214,13 +223,13 @@ export function repayLoan(id, d) {
 // name, bank, srate (interest % a year), maturity, due, fee, feeCat, desc, ref, note (+ reason when editing).
 function build(d, self) {
   const type = str(d.type);
-  if (type === 'transfer') return buildTransfer(d);
-  if (type === 'new_deposit' || type === 'new_fdr') return buildSaving(type === 'new_fdr' ? 'fdr' : 'dep', Object.assign({}, d, { principal: d.amount, rate: d.srate, opened: d.date }));
+  if (type === 'transfer') return buildTransfer(d, self);
+  if (type === 'new_deposit' || type === 'new_fdr') return buildSaving(type === 'new_fdr' ? 'fdr' : 'dep', Object.assign({}, d, { principal: d.amount, rate: d.srate, opened: d.date }), self);
   if (type === 'deposit_withdrawal') return buildWithdraw(str(d.link), d, self);
-  if (type === 'fdr_interest') return buildInterest(str(d.link), d);
-  if (type === 'loan_given' || type === 'loan_received') return buildLoan(Object.assign({}, d, { type: type === 'loan_given' ? 'given' : 'received', rate: d.srate }));
+  if (type === 'fdr_interest') return buildInterest(str(d.link), d, self);
+  if (type === 'loan_given' || type === 'loan_received') return buildLoan(Object.assign({}, d, { type: type === 'loan_given' ? 'given' : 'received', rate: d.srate }), self);
   if (type === 'loan_repay_received' || type === 'loan_repay_paid') return buildRepay(str(d.link), d, self);
-  return buildBasic(d);
+  return buildBasic(d, self);
 }
 export function saveEntry(d) {
   d = d || {}; const b = build(d); if (b.error) return b;
@@ -245,14 +254,14 @@ export function saveParts(parts) {
 export function setOff(personId, d) {
   d = d || {}; const p = get('ppl', personId), D = getD(); if (!p || !D.ppl[personId]) return err('Person not found');
   if (!isDate(d.date)) return err('Invalid date');
-  const o = owed(D.ppl[personId]), by = duesByProject(S.B, D, personId), amt = r2(Math.abs(num(d.amount))), max = r2(Math.min(o.recv, o.pay));
+  const o = owed(D.ppl[personId]), by = duesByProject(S.B, D, personId, d.date), amt = r2(Math.abs(num(d.amount))), max = r2(Math.min(o.recv, o.pay));
   if (!(max > 0)) return err('There is nothing to set off: it needs something owed both ways');
   if (!(amt > 0)) return err('Enter amount'); if (amt > max + 0.005) return err('At most ' + max + ' can be set off');
   const side = (rows, mine) => {              // mine = the "you owe them" side
     let sum = 0, dues = 0; const out = [];
     for (const x of rows || []) { const a = r2(num(x.amount)); if (a < 0) return err('An amount cannot be less than 0'); if (!a) continue; sum = r2(sum + a);
       if (x.loan) { const l = get('loan', x.loan); if (!l || l.person !== personId || l.type !== (mine ? 'received' : 'given')) return err('Loan not found'); out.push({ type: mine ? 'loan_repay_paid' : 'loan_repay_received', link: x.loan, amount: a }); }
-      else { const k = str(x.prj), open = Math.min((by[mine ? 'pay' : 'rec'][k]) || 0, mine ? o.payDue : o.recvDue); if (a > open + 0.005) return err('Only ' + r2(open) + ' is open as dues' + (k ? ' for that project' : '')); dues = r2(dues + a);
+      else { const k = str(x.prj), open = Math.min((by[mine ? 'pay' : 'rec'][k]) || 0, mine ? o.payDue : o.recvDue); if (a > open + 0.005) return err('Only ' + r2(open) + ' is open as dues' + (k ? ' for that project' : '') + (by.newest > d.date ? ' on ' + d.date + ' — a set-off cannot clear a due that is booked after its date' : '')); dues = r2(dues + a);
         out.push({ type: mine ? 'make_payment' : 'receive_payment', person: personId, prj: k, amount: a }); } }
     if (dues > (mine ? o.payDue : o.recvDue) + 0.005) return err('More than the open dues');
     if (Math.abs(sum - amt) > 0.005) return err((mine ? 'What you owe ' + p.name : 'What ' + p.name + ' owes you') + ': the parts add up to ' + sum + ', not ' + amt);
@@ -360,7 +369,8 @@ export function settleNet(personId) {
   const p = get('ppl', personId), d = getD().ppl[personId]; if (!p || !d) return err('Person not found');
   const o = owed(d), amt = r2(Math.min(o.recvDue, o.payDue));
   if (amt <= 0) return err(o.recvLoan > 0 || o.payLoan > 0 ? 'Nothing to net off — a loan is not netted here. Record a Loan Repayment instead.' : 'No overlap to net off');
-  postTxn({ id: uid('STL'), desc: 'Net Settlement with ' + p.name, type: 'settlement', amt: 0, net: amt, person: personId, note: 'Netted ' + amt + ' of receivable against payable' });
+  const newest = duesByProject(S.B, getD(), personId).newest, date = newest > today() ? newest : today();      // never dated before the dues it nets
+  postTxn({ id: uid('STL'), date, desc: 'Net Settlement with ' + p.name, type: 'settlement', amt: 0, net: amt, person: personId, note: 'Netted ' + amt + ' of receivable against payable' });
   return ok({ amount: amt });
 }
 
@@ -413,10 +423,17 @@ export function updateMaster(coll, id, d) {
     if ((u.limit !== undefined || u.sday !== undefined || u.dday !== undefined) && !isAdmin()) return err('Only the owner/admin can change card settings');
     if (u.limit !== undefined && u.limit !== '' && !(num(u.limit) >= 0 && num(u.limit) <= 1e10)) return err('Enter a valid credit limit');
     for (const k of ['sday', 'dday']) if (u[k] !== undefined && u[k] !== '') { u[k] = parseInt(u[k], 10); if (!(u[k] >= 1 && u[k] <= 31)) return err((k === 'sday' ? 'Statement day' : 'Payment due day') + ' must be 1–31'); }
+    // an account that still holds money (or a card that still owes) stays active: made inactive, it would drop out of sight with its money
+    if (u.st === 'Inactive' && item.st !== 'Inactive') { const b = r2(getD().acc[id]); if (Math.abs(b) > 0.004) { const c = accCur(S.B, id), sym = c === 'BDT' ? MAIN.sym : c + ' ';
+      return err(item.type === 'cc' && b < 0 ? '“' + item.name + '” still owes ' + sym + Math.abs(b) + '. Pay the card first, then make it inactive.' : '“' + item.name + '” still holds ' + sym + b + '. Move it to another account with a Transfer (or correct the balance with an Adjustment), then make it inactive.'); } }
   }
   // (an investment's amounts are not set here: its capital and profit come from its entries, and only an entry is edited)
+  // Closing an investment: the capital still in it is lost — counted as an expense on the day it is closed (ledger: D.invLoss).
+  // The day is kept on the record; making it Active again clears it, and the loss with it.
+  let loss = 0;
+  if (coll === 'inv' && u.st !== undefined && u.st !== (item.st || 'Active')) { if (u.st === 'Closed') { u.closed = today(); loss = r2((getD().inv[id] || { cap: 0 }).cap); } else u.closed = ''; }
   ['budget', 'investment', 'rate'].forEach(k => { if (u[k] !== undefined) u[k] = num(u[k]); });
-  patch(coll, id, u); return ok();
+  patch(coll, id, u); return ok(loss > 0.004 ? { loss } : null);
 }
 export function deleteMaster(coll, id) {
   if (!isAdmin()) return err('Only an Admin can delete');
@@ -551,6 +568,33 @@ export function shopCheckout(spec, save) {
       prj, ref: clip(spec.ref, 100), disc, dType, dVal, emi: emi ? 'EP' + bid : '', by: ctx.name, at: now });
     return ok({ batchId: bid, summary: sum, emiNote });
   });
+}
+
+// One purchase of the Shopping history, AS ITS ENTRIES STAND NOW. A checkout writes one entry for each item; the item and
+// the purchase keep a copy of the figures of that day, and a copy goes stale when the entry is edited or reversed later.
+// So the history (and the shared receipt) read the entries:
+//   · an item's price / paid / due = what its entry says now · an item whose entry was reversed (or turned into something
+//     that is not a purchase) is shown as reversed and left out of the totals · the totals are the sums of the items.
+//   · an item of an old book whose entry is not in this book keeps the figures that were stored with it.
+// → { id, date, acc, person, cur, rate, emi, ref, feeBdt, type: 'paid' | 'credit' | 'partial', items: [{id, txn, name, qty, cat, sub, note,
+//     price, paid, due, disc, reversed, edited}], count (not reversed), gross, disc, total, paid, due, changed, allReversed }
+export function shopBatchView(bid) {
+  const b = get('shopb', bid); if (!b) return null;
+  const rate = num(b.rate) || 1;
+  const items = list('shop').filter(i => i.batch === bid && i.st === 'P').sort((x, y) => num(x.sort) - num(y.sort)).map(i => {
+    const t = S.B.tx[i.txn], was = r2(i.priceBdt), base = { id: i.id, txn: i.txn, name: i.name, qty: i.qty, cat: i.cat, sub: i.sub, note: i.note };
+    if (!t || (t.d && !t.type)) return Object.assign(base, { price: was, paid: r2(Math.min(num(i.paidBdt), was)), due: r2(was - Math.min(num(i.paidBdt), was)), disc: r2(num(i.disc) * rate), reversed: false, edited: false });
+    const buy = isLive(t) && (t.type === 'expense' || t.type === 'credit_purchase');
+    if (!buy) return Object.assign(base, { price: 0, paid: 0, due: 0, disc: 0, reversed: true, edited: false, was });
+    const price = r2(Math.abs(num(t.amt))), paid = t.type === 'credit_purchase' ? r2(Math.min(num(t.paid), price)) : price, same = Math.abs(price - was) < 0.005;
+    return Object.assign(base, { cat: t.cat || i.cat, sub: t.cat ? t.sub || '' : i.sub, price, paid, due: r2(price - paid), disc: same ? r2(num(i.disc) * rate) : 0, reversed: false, edited: !same || Math.abs(paid - r2(Math.min(num(i.paidBdt), was))) > 0.004 });
+  });
+  const live = items.filter(i => !i.reversed), sum = k => r2(live.reduce((a, i) => a + i[k], 0));
+  const v = { id: b.id, date: b.date, acc: b.acc, person: b.person, cur: b.cur || 'BDT', rate, emi: b.emi || '', ref: b.ref || '', feeBdt: num(b.feeBdt), items, count: live.length, total: sum('price'), paid: sum('paid'), due: sum('due'), disc: sum('disc'),
+    changed: items.some(i => i.reversed || i.edited), allReversed: items.length > 0 && !live.length };
+  if (!items.length) Object.assign(v, { count: num(b.count), total: r2(b.total), paid: r2(b.paid), due: r2(b.due), disc: r2(num(b.disc) * rate) });      // an old purchase whose items are not in this book
+  v.gross = r2(v.total + v.disc); v.type = v.due > 0.004 ? (v.paid > 0.004 ? 'partial' : 'credit') : 'paid';
+  return v;
 }
 
 // ------------------------------------------------------------------ EMI plans
