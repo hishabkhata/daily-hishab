@@ -468,3 +468,18 @@ test('NEW · Set-off: what he owes you is reduced by what you owe him — dues a
   const r2 = ok(A.setOff(y, { date: d(15), amount: 500, recv: [{ prj: pj, amount: 500 }], pay: [{ prj: '', amount: 500 }] })); assert.equal(S.B.tx[r2.ids[0]].prj, pj, 'a project’s due is lowered inside the project');
   const o = owed(getD().ppl[y]); assert.deepEqual([o.recvDue, o.payDue], [400, 0]); assert.deepEqual(duesByProject(S.B, getD(), y).rec, { [pj]: 400 });
 });
+
+test('Gift & Donation · an expense with a kind; Zakat and Donation are offered for the tax rebate', async () => {
+  const { taxCalc, taxReport } = await import('../docs/js/taxreport.js'), d = n => '2039-08-' + String(n).padStart(2, '0'), Cash = acc('Cash'), S2 = () => periodSummary(S.B, getD(), d(1), d(31));
+  const ids = {}; sameMove(() => { for (const [k, a] of [['zakat', 5000], ['donation', 2000], ['sadaqah', 700], ['gift', 300]]) ids[k] = ok(A.saveEntry({ type: 'gift', gk: k, date: d(2), amount: a, acc: Cash })).id; }, 'four gifts');
+  assert.equal(S2().exp, 8000, 'all of them are expenses'); assert.equal(expenseRows(S.B, getD(), d(1), d(31), {}).length, 4);
+  assert.deepEqual([S.B.tx[ids.zakat].type, S.B.tx[ids.zakat].gk, S.B.tx[ids.zakat].desc, S.B.tx[ids.zakat].amt], ['gift', 'zakat', 'Zakat', -5000]);
+  assert.equal(ok(A.saveEntry({ type: 'gift', gk: 'nonsense', date: d(3), amount: 1, acc: Cash })).id && list('tx').find(t => t.type === 'gift' && t.amt === -1).gk, 'donation', 'an unknown kind is saved as a donation');
+  const T = (await import('../docs/js/store.js')).setting('tax') || {}, y = 2039, c0 = taxCalc(S.B, getD(), T, y);
+  assert.equal(c0.don, 7001, 'Zakat + Donation (5,000 + 2,000 + 1) go to “Zakat fund / donations”; Sadaqah and Gift do not');
+  const rep = taxReport(S.B, getD(), T, y, 'T', d(31)), line7 = rep.life[7]; assert.equal(line7.amount, 8001, 'all gifts are on the “festival and other special expense” line of the year');
+  assert.ok(line7.items.some(i => i.name === 'Gift & Donation › Zakat' && i.amount === 5000));
+  // editing: the kind changes; turned into a plain expense, it is no gift any more
+  ok(A.editEntry(ids.gift, { type: 'gift', gk: 'zakat', date: d(2), amount: 300, acc: Cash, reason: 'it was zakat' })); assert.equal(taxCalc(S.B, getD(), T, y).don, 7301);
+  ok(A.editEntry(ids.gift, { type: 'expense', date: d(2), amount: 300, acc: Cash, cat: cat('Food'), reason: 'not a gift' })); assert.equal(S.B.tx[ids.gift].gk, undefined); assert.equal(taxCalc(S.B, getD(), T, y).don, 7001); assert.equal(S2().exp, 8001);
+});
