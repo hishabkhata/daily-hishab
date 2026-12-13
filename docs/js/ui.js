@@ -226,7 +226,8 @@ export function form(cfg) {
   const body = '<div class="fg">' + fields.map((f, i) => (f.grp && (!i || fields[i - 1].grp !== f.grp) ? '<div class="fp">' : '') + one(f) + (f.grp && (i === fields.length - 1 || fields[i + 1].grp !== f.grp) ? '</div>' : '')).join('') + '</div>';
   const L = sheet(cfg.title, body, { foot: '<button class="btn" data-a="close">Cancel</button><button class="btn p" data-go>' + h(cfg.submit || 'Save') + '</button>', onClose: cfg.onClose });
   const root = L.el, errEl = $('.ferr', root), wrap = k => $('[data-f="' + k + '"]', root), sig = {};
-  const F = { v, L, close: () => L.close(), error: m => { errEl.textContent = m || ''; errEl.hidden = !m; }, set: (k, x) => { v[k] = x; put(k); refresh(k); }, refresh: () => refresh() };
+  const F = { v, L, close: () => L.close(), error: m => { errEl.textContent = m || ''; errEl.hidden = !m; }, set: (k, x) => { v[k] = x; put(k); refresh(k); }, refresh: () => refresh(),
+    change: (k, x) => { v[k] = x; put(k); changed(k); } };      // as if the user had chosen it: cfg.onChange is told
   const pickOpts = f => val(f.opts, v) || [];
   const pickLabel = f => { const o = pickOpts(f).find(x => x.id === v[f.k]); return o ? o.label : ''; };
   function put(k) {                        // show v[k] in its control

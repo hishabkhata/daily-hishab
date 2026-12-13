@@ -1,7 +1,7 @@
 // Daily Hishab — the Add Entry form (every entry type) and the small "add a person / account / category" forms.
 import { S, get, list, getD, setting } from './store.js';
 import * as A from './actions.js';
-import { form, toast, h, acts } from './ui.js';
+import { form, toast, h, acts, sheet, ic, showPage, $ } from './ui.js';
 import { accCur, rateOf, symOf, currencies, standing, owed, duesByProject, typeLabel, INV_TYPES, isLive, OWNER, GIFT_KINDS } from './ledger.js';
 import { num, r2, money, today, units, isDate, niceDate, MAIN } from './util.js';
 import * as ads from './ads.js';
@@ -10,13 +10,32 @@ const SPECIAL = ['new_deposit', 'new_fdr', 'deposit_withdrawal', 'fdr_interest',
 const LINKED = ['deposit_withdrawal', 'fdr_interest', 'loan_repay_received', 'loan_repay_paid'];
 const PERSON_TYPES = ['add_receivable', 'add_payable', 'receive_payment', 'make_payment', 'advance_payment', 'pay_bill', 'loan_given', 'loan_received', 'new_investment', 'profit_received', 'capital_withdrawal', 'income', 'expense', 'gift'];
 const PERSON_REQ = ['add_receivable', 'add_payable', 'receive_payment', 'make_payment', 'loan_given', 'loan_received'];
-const TYPE_OPTS = [
-  { group: 'Basic', items: [['income', 'Income'], ['expense', 'Expense'], ['gift', 'Gift & Donation'], ['transfer', 'Transfer']] },
-  { group: 'Loans', items: [['loan_given', 'Loan Given'], ['loan_received', 'Loan Received'], ['loan_repay_received', 'Loan Repayment Received'], ['loan_repay_paid', 'Loan Repayment Paid']] },
-  { group: 'Payments & dues', items: [['add_receivable', 'Add Receivable (no cash)'], ['add_payable', 'Add Payable (no cash)'], ['receive_payment', 'Receive Payment (পেলাম)'], ['make_payment', 'Make Payment (দিলাম)'], ['advance_payment', 'Advance Payment'], ['pay_bill', 'Pay Bill']] },
-  { group: 'Investment', items: [['new_investment', 'New Investment'], ['profit_received', 'Profit Received'], ['capital_withdrawal', 'Capital Withdrawal']] },
-  { group: 'Deposits & FDR', items: [['new_deposit', 'New Deposit (DPS/Savings)'], ['deposit_withdrawal', 'Deposit / FDR Withdrawal'], ['new_fdr', 'New FDR'], ['fdr_interest', 'FDR Interest Received']] },
-  { group: 'Other', items: [['adjustment', 'Adjustment (+/−)'], ['opening_balance', 'Opening Balance (+/−)']] }];
+// THE TEN CHOICES of the + button and of the Type box of the entry form: id, name, a line about it, icon, colour, and the
+// entry types behind it — [type, its name on the pill; \u00a0 keeps the words in brackets on one line]. A choice with several
+// types shows them as pills under the Type box; it opens on the first one. "Shopping List" is not an entry: it opens the Shopping page.
+export const KINDS = [
+  { id: 'income', name: 'Income', sub: 'Salary, sales, earnings', ic: 'in', c: '#059669', types: [['income', 'Income']] },
+  { id: 'expense', name: 'Expense', sub: 'Paid now or on credit', ic: 'out', c: '#E11D48', types: [['expense', 'Expense']] },
+  { id: 'gift', name: 'Gift & Donation', sub: 'Sadaqah, Zakat, gifts', ic: 'gift', c: '#DB2777', types: [['gift', 'Gift & Donation']] },
+  { id: 'transfer', name: 'Transfer', sub: 'Between your accounts', ic: 'swap', c: '#2563EB', types: [['transfer', 'Transfer']] },
+  { id: 'loan', name: 'Loans & Repayment', sub: 'Give, take or repay', ic: 'loan', c: '#D97706', types: [['loan_given', 'Loan Given'], ['loan_received', 'Loan Received'], ['loan_repay_received', 'Repayment Received'], ['loan_repay_paid', 'Repayment Paid']] },
+  { id: 'bill', name: 'Bill & Payments', sub: 'Bills, dues, advances', ic: 'bill', c: '#7C3AED', types: [['pay_bill', 'Pay Bill'], ['make_payment', 'Make Payment (দিলাম)'], ['receive_payment', 'Receive Payment (পেলাম)'], ['advance_payment', 'Advance Payment'], ['add_payable', 'Add Payable (no\u00a0cash)'], ['add_receivable', 'Add Receivable (no\u00a0cash)']] },
+  { id: 'inv', name: 'Investment & Returns', sub: 'Put in, profit, take out', ic: 'trend', c: '#0D9488', types: [['new_investment', 'New Investment'], ['profit_received', 'Profit Received'], ['capital_withdrawal', 'Capital Withdrawal']] },
+  { id: 'dep', name: 'Deposits & FDR', sub: 'DPS, savings, FDR', ic: 'safe', c: '#4F46E5', types: [['new_deposit', 'New Deposit (DPS\u00a0/\u00a0Savings)'], ['new_fdr', 'New FDR'], ['deposit_withdrawal', 'Deposit / FDR Withdrawal'], ['fdr_interest', 'FDR Interest Received']] },
+  { id: 'adj', name: 'Adjustment', sub: 'Negative balance accepted', ic: 'sliders', c: '#475569', types: [['adjustment', 'Adjustment (+/−)'], ['opening_balance', 'Opening Balance (+/−)']] },
+  { id: 'shop', name: 'Shopping List', sub: 'Items to buy', ic: 'bag', c: '#0891B2', types: [] }];
+export const kindOf = type => KINDS.find(g => g.types.some(x => x[0] === type)) || KINDS[1];
+const goShop = () => { showPage('shopping'); setTimeout(() => { const e = $('#shopNew'); if (e) e.focus(); }, 80); };
+// How the choices are drawn: the first two (Income, Expense) as two large buttons side by side; the others as a list —
+// the icon, the name with a line about it, and an arrow.
+const kindsHtml = (list, cur) => { const b = (g, cls, end) => '<button type="button" class="' + cls + (g.id === cur ? ' on' : '') + '" data-g="' + g.id + '" style="--c:' + g.c + '"' + (g.id === cur ? ' aria-current="true"' : '') + '><i>' + ic(g.ic, 20, 2.1) + '</i><span class="m"><b>' + h(g.name) + '</b><small>' + h(g.sub) + '</small></span>' + end + '</button>';
+  return '<div class="k2">' + list.slice(0, 2).map(g => b(g, 'kb', g.id === cur ? '<span class="kc">' + ic('check', 12, 3.2) + '</span>' : '')).join('') + '</div><div class="kl">' + list.slice(2).map(g => b(g, 'kr', ic(g.id === cur ? 'check' : 'right', 18, g.id === cur ? 2.6 : 2))).join('') + '</div>'; };
+// The sheet with the choices. o: {title, sub, cur (the choice that is open now), shop (offer the Shopping List), onPick(choice)}
+export function kindSheet(o) {
+  const L = sheet(o.title, kindsHtml(KINDS.filter(g => o.shop || g.id !== 'shop'), o.cur || ''), { cls: 'bs addm', head: '<small class="ksub">' + h(o.sub || '') + '</small>' });
+  L.el.addEventListener('click', e => { const b = e.target.closest('[data-g]'); if (!b) return; const g = KINDS.find(x => x.id === b.dataset.g); L.close(); if (g) o.onPick(g); });
+  return L;
+}
 const ACC_KIND = { cash: 'Cash', bank: 'Bank', mfs: 'Mobile banking', wallet: 'Wallet', cc: 'Credit card' };
 
 export const accOpts = filter => list('acc').filter(a => a.st !== 'Inactive' && (!filter || filter(a))).map(a => ({ id: a.id, label: a.name, sub: (ACC_KIND[a.type] || a.type) + ((a.cur || 'BDT') !== 'BDT' ? ' · ' + a.cur : '') }));
@@ -189,7 +208,7 @@ export function openEntry(pre = {}) {
   }
   // what is behind a tick box starts open when there is something in it
   v.onPerson = !!v.person; v.onPrj = !!v.prj; v.onMore = !!(v.ref || v.note);
-  const t = () => v.type, isTr = () => t() === 'transfer', isSp = () => SPECIAL.indexOf(t()) >= 0, shIn = () => INV_TYPES.indexOf(t()) >= 0, noAcct = () => t() === 'add_receivable' || t() === 'add_payable', isBaki = () => t() === 'expense' && v.credit;
+  const t = () => v.type, signedT = () => t() === 'adjustment' || t() === 'opening_balance', isTr = () => t() === 'transfer', isSp = () => SPECIAL.indexOf(t()) >= 0, shIn = () => INV_TYPES.indexOf(t()) >= 0, noAcct = () => t() === 'add_receivable' || t() === 'add_payable', isBaki = () => t() === 'expense' && v.credit;
   const catType = () => (['income', 'receive_payment', 'add_receivable', 'profit_received'].indexOf(t()) >= 0 ? 'income' : 'expense');
   const bdtOnly = () => isSp() || isBaki() || noAcct() || isTr();
   const hasCat = () => !isTr() && !isSp() && !shIn(), hasPerson = () => PERSON_TYPES.indexOf(t()) >= 0, hasPrj = () => !isTr() && !isSp() && !noAcct();
@@ -279,7 +298,13 @@ export function openEntry(pre = {}) {
   let lastAcc = v.acc;
   form({
     title: edit ? 'Edit Entry' : 'Add Entry', submit: edit ? 'Save Edit' : 'Save', values: v, focus: edit ? 'reason' : 'amount',
-    acts: Object.assign({ setoff: (vv, F) => setoffForm(v.person, () => { if (alOn()) alFill(F); v.al_new = alOn() ? alRest() : ''; F.refresh(); }),
+    acts: Object.assign({
+      // the Type box: the same ten choices as the + button. (A new entry can still become a Shopping List item: the form is closed.)
+      pickKind: (vv, F) => kindSheet({ title: 'Type of entry', sub: edit ? 'Change what this entry is' : 'What do you want to record?', cur: kindOf(t()).id, shop: !edit,
+        onPick: g => { if (g.id === 'shop') { F.close(); goShop(); } else if (g.id !== kindOf(t()).id) F.change('type', g.types[0][0]); } }),
+      // ± beside the amount of an adjustment / opening balance: a phone keypad does not always have a minus
+      flip: (vv, F) => { const a = num(v.amount), el = F.L.el.querySelector('[data-k="amount"]'); if (!a) { toast('Type the amount first — then ± makes it minus.', true); if (el) el.focus(); return; } F.set('amount', -a); if (el) el.value = v.amount; },
+      setoff: (vv, F) => setoffForm(v.person, () => { if (alOn()) alFill(F); v.al_new = alOn() ? alRest() : ''; F.refresh(); }),
       // "+" adds a line, "×" removes that line (the lines after it move up)
       addAcc: (vv, F) => { if (!canMulti() || v.ma_n >= MA.length) return; v.ma_n++; const acc = v.acc; if (acc && accCur(B, acc) !== 'BDT') F.set('acc', ''); F.refresh(); },
       addRest: (vv, F) => { if (!alOn() || v.rn >= RL.length) return; v.rn++; F.set('rk' + v.rn, v.al_kind === 'loan' ? 'exp' : 'loan'); F.refresh(); const el = F.L.el.querySelector('[data-k="ra' + v.rn + '"]'); if (el) el.focus(); } },
@@ -287,17 +312,20 @@ export function openEntry(pre = {}) {
       RL.reduce((o, i) => { o['delRest' + i] = (vv, F) => { const K = ['ra', 'rk', 'rc', 'rs', 'rl']; for (let j = i; j < RL.length; j++) K.forEach(k => F.set(k + j, v[k + (j + 1)] || (k === 'rk' ? 'exp' : ''))); K.forEach(k => F.set(k + RL.length, k === 'rk' ? 'exp' : '')); v.rn = Math.max(0, v.rn - 1); F.refresh(); }; return o; }, {})),
     fields: [].concat([
       { k: 'reason', label: 'Reason for this edit', req: () => !!edit, show: () => !!edit, ph: 'e.g. wrong amount' },
-      { k: 'type', label: 'Type', type: 'select', half: true, opts: TYPE_OPTS, hint: () => (edit && t() !== typeOf() ? 'Was: ' + h(typeLabel(edit.type)) + ' — it will be saved as this type.' : '') },
+      // TYPE — a button that opens the ten choices (kindSheet). A choice with several types shows them as pills under it.
+      { k: 'kind', type: 'html', half: true, html: () => { const g = kindOf(t()); return '<span class="fl">Type</span><button type="button" class="in tyb" data-fa="pickKind" data-type="' + h(t()) + '" style="--c:' + g.c + '" aria-haspopup="dialog" aria-label="Type: ' + h(g.name) + ' — change"><i>' + ic(g.ic, 17, 2.1) + '</i><span>' + h(g.name) + '</span></button>'; },
+        hint: () => (edit && t() !== typeOf() ? 'Was: ' + h(typeLabel(edit.type)) + ' — it will be saved as this type.' : '') },
       { k: 'date', label: 'Date', type: 'date', half: true, req: true },
+      { k: 'type', type: 'seg', cls: 'tys', opts: () => kindOf(t()).types, show: () => kindOf(t()).types.length > 1 },
       // the kind of the type, where it has kinds: an expense is paid now or bought on credit; a gift is a Sadaqah, a Gift, a Donation, a Zakat …
       { k: 'ek', type: 'seg', opts: [['paid', 'Paid now'], ['credit', 'On credit (বাকি)']], show: () => t() === 'expense', hint: () => (isBaki() ? 'All or part is still owed. Type below what was paid now.' : '') },
       { k: 'gk', type: 'seg', opts: GIFT_KINDS, show: () => t() === 'gift', hint: () => (v.gk === 'zakat' || v.gk === 'donation' ? 'An expense. The tax report also offers it for the rebate (Zakat fund / donations).' : 'An expense. The tax report lists it with the year’s special expenses.') },
       { k: 'cur', label: 'Entered in', type: 'seg', opts: () => [['BDT', MAIN.sym.trim() + ' ' + MAIN.code]].concat(currencies(B).map(c => [c.code, c.symbol + ' ' + c.code])), show: () => !bdtOnly() && currencies(B).length > 0 },
       { k: 'from', label: 'From account', type: 'pick', req: isTr, show: isTr, opts: () => accOpts(), add: { label: '+ Add account', fn: (x, vv, done) => accountForm(done) } },
       { k: 'to', label: 'To account', type: 'pick', req: isTr, show: isTr, opts: () => accOpts(a => a.id !== v.from), add: { label: '+ Add account', fn: (x, vv, done) => accountForm(done) } },
-      { k: 'amount', type: 'num', cls: 'big', ph: '0', half: () => isBaki() || (isTr() ? fromCur() !== toCur() : !bdtOnly() && v.cur !== 'BDT'),
+      { k: 'amount', type: 'num', cls: 'big', ph: '0', btn: { fa: 'flip', text: '±', label: 'Plus ↔ minus', show: signedT }, half: () => isBaki() || (isTr() ? fromCur() !== toCur() : !bdtOnly() && v.cur !== 'BDT'),
         label: () => (isTr() ? 'Amount sent (' + sym(fromCur()) + ')' : t() === 'new_deposit' || t() === 'new_fdr' ? 'Principal (' + MAIN.sym.trim() + ')' : 'Amount (' + sym(bdtOnly() ? 'BDT' : v.cur) + ')'),
-        hint: () => (t() === 'adjustment' || t() === 'opening_balance' ? 'Use a minus amount to lower the balance.' : t() === 'deposit_withdrawal' ? 'Total received (principal + profit). Leave 0 to use the principal.' : noAcct() ? 'Records a due only — no account balance changes.' : ''),
+        hint: () => (signedT() ? 'A minus amount lowers the balance — type it, or tap <b>±</b>. The balance may go below zero.' : t() === 'deposit_withdrawal' ? 'Total received (principal + profit). Leave 0 to use the principal.' : noAcct() ? 'Records a due only — no account balance changes.' : ''),
         req: () => t() !== 'deposit_withdrawal' },
       { k: 'rate', type: 'num', half: true, label: () => '1 ' + (isTr() ? (fromCur() !== 'BDT' ? fromCur() : toCur()) : v.cur) + ' = ' + MAIN.sym.trim(), show: () => (isTr() ? fromCur() !== toCur() : !bdtOnly() && v.cur !== 'BDT'),
         req: true, hint: () => (isTr() ? (num(v.amount) && num(v.rate) ? 'Arrives: <b>' + units(recvCalc(), sym(toCur())) + '</b>' : '') : num(v.amount) && num(v.rate) ? '= <b>' + money(num(v.amount) * num(v.rate)) + '</b>' : '') },
@@ -434,5 +462,7 @@ export function openEntry(pre = {}) {
     }
   });
 }
+// THE + BUTTON (the round + of a phone, “Add Entry” at the top of a PC): the ten choices, then the form on that choice
+acts.plus = () => kindSheet({ title: 'Add Entry', sub: 'What do you want to record?', shop: true, onPick: g => (g.id === 'shop' ? goShop() : openEntry({ type: g.types[0][0] })) });
 acts.addEntry = el => openEntry({ type: el.dataset.type || 'expense', credit: el.dataset.credit === '1', person: el.dataset.person || '', link: el.dataset.link || '', acc: el.dataset.acc || '', to: el.dataset.to || '', inv: el.dataset.inv || '' });
 acts.editEntry = el => openEntry({ edit: el.dataset.id });

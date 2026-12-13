@@ -5,7 +5,7 @@ import * as Acc from './account.js';
 import * as ads from './ads.js';
 import { $, $$, h, acts, inputs, render, showPage, setOnShow, menu, toast, view, layersOpen, ic, ico, paintMe } from './ui.js';
 import { route } from './gate.js';
-import { openEntry } from './form.js';
+import './form.js';
 import { txRow, nm } from './pages.js';
 import './pages2.js';
 import { syncText } from './settings.js';
@@ -18,9 +18,7 @@ $('#snav').innerHTML = NAV.map(n => '<button class="ni" data-a="nav" data-nav="'
 $$('[data-ic]').forEach(el => { el.innerHTML = ic(el.dataset.ic, +el.dataset.size || 22, el.dataset.size ? 2.4 : 1.9); });
 const mi = (icon, cls, text) => ico(icon, cls) + ' ' + text;
 
-acts.plus = () => menu('Add', [[mi('out', 'rd', 'Expense'), () => openEntry({ type: 'expense' })], [mi('in', 'g', 'Income'), () => openEntry({ type: 'income' })], [mi('swap', 'bl', 'Transfer between accounts'), () => openEntry({ type: 'transfer' })], [mi('recv', 'g', 'Payment received (পেলাম)'), () => openEntry({ type: 'receive_payment' })], [mi('pay', 'vi', 'Payment made (দিলাম)'), () => openEntry({ type: 'make_payment' })],
-  [mi('loan', 'o', 'Loan, due, deposit or another type'), () => openEntry({ type: 'loan_given' })],
-  [mi('bag', 'bl', 'Shopping list item'), () => { showPage('shopping'); setTimeout(() => { const e = $('#shopNew'); if (e) e.focus(); }, 80); }]]);
+// the round + (and “Add Entry” at the top of a PC): the ten choices — acts.plus is in form.js
 acts.more = () => menu('All pages', NAV.filter(n => ['dashboard', 'shopping', 'entries'].indexOf(n[0]) < 0).map(n => [mi(n[1], n[3], n[2]), () => showPage(n[0])]));
 acts.me = () => showPage('settings');
 // REFRESH — the round-arrows button at the top, and a pull down from the top of a page. It brings the book up to date

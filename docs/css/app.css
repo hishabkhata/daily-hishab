@@ -272,6 +272,33 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;co
 .cl .it .m{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cl .it small{display:block;color:var(--t2);font-size:11.5px;font-weight:400}
 .cl .it .a{font-weight:700;white-space:nowrap}
 .cl .it.add{color:var(--pr);font-weight:700;border-bottom:0}.cl .it.none{color:var(--t2)}
+/* the ten choices of the + button and of the Type box (form.js kindSheet): Income and Expense as two large buttons, the
+   others as a list in one rounded box. --c is the colour of a choice. On a phone the sheet has a small handle at the top.
+   Sized so that all ten are seen without scrolling on a small phone; a little roomier on a tall one. */
+.layer.addm .sh-h{flex-wrap:wrap;gap:0 8px;padding:20px 18px 4px;position:relative}
+.layer.addm .sh-h h2{font-size:19px}
+.layer.addm .ksub{order:3;flex-basis:100%;font-size:12.5px;color:var(--t2);margin-top:-4px}
+.layer.addm .sh-b{padding:10px 16px 14px}
+@media(max-width:640px){.layer.addm .sh-h::before{content:"";position:absolute;left:50%;top:8px;width:40px;height:4px;margin-left:-20px;border-radius:2px;background:var(--bd)}}
+.k2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.kb{position:relative;display:flex;align-items:center;gap:10px;min-width:0;padding:9px 10px;text-align:left;border-radius:16px;border:1px solid var(--bd);border-color:color-mix(in srgb,var(--c) 26%,#fff);background:var(--sa);background:linear-gradient(140deg,color-mix(in srgb,var(--c) 13%,#fff),color-mix(in srgb,var(--c) 5%,#fff));transition:transform .12s}
+.kb i{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-style:normal;background:var(--c);color:#fff;box-shadow:0 4px 10px rgba(15,27,45,.16);box-shadow:0 4px 10px color-mix(in srgb,var(--c) 34%,transparent)}
+.kb .m,.kr .m{flex:1;min-width:0}
+.kb b{display:block;font-size:15px;line-height:1.2;color:var(--tx);color:color-mix(in srgb,var(--c) 62%,#0F1B2D)}
+.kb small{display:block;font-size:11px;line-height:1.3;color:var(--t2);margin-top:1px}
+.kb:active,.kr:active{transform:scale(.985)}
+.kb.on{border-color:var(--c);box-shadow:0 0 0 1.5px var(--c)}
+.kb .kc{position:absolute;right:7px;top:7px;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;background:var(--c);color:#fff}
+.kl{border:1px solid var(--bl);border-radius:16px;overflow:hidden;background:var(--sf);box-shadow:var(--sh)}
+.kr{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:5px 12px;border:0;border-bottom:1px solid var(--bl);background:none;text-align:left;transition:background-color .12s}
+.kr:last-child{border-bottom:0}
+.kr i{flex:none;width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-style:normal;background:var(--pl);background:color-mix(in srgb,var(--c) 12%,#fff);color:var(--c)}
+.kr b{display:block;font-size:14px;line-height:1.25;color:var(--tx)}
+.kr small{display:block;font-size:11.5px;line-height:1.3;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kr>svg{color:var(--t3)}
+@media(hover:hover){.kr:hover{background:var(--sa)}}
+.kr.on,.kr.on:hover{background:var(--sa);background:color-mix(in srgb,var(--c) 8%,#fff)}.kr.on>svg{color:var(--c)}
+@media(min-height:720px){.layer.addm .sh-h{padding:22px 18px 6px}.layer.addm .sh-b{padding:10px 16px 18px}.k2{margin-bottom:12px}.kb{padding:13px 11px}.kr{min-height:54px;padding:8px 12px}.kr i{width:36px;height:36px}}
 
 /* forms */
 .fg{display:grid;grid-template-columns:1fr 1fr;gap:12px 10px}.f{grid-column:1/-1;min-width:0}.f.h{grid-column:auto}.f.c1{grid-column:1}.f.c2{grid-column:2}
@@ -297,6 +324,18 @@ button.in.sel.ph{color:var(--t3)}
 @supports(-webkit-touch-callout:none){.in,.srch input{font-size:16px}}
 .hint{font-size:11.5px;color:var(--t2);margin-top:4px}.hint.e{color:var(--rd)}
 .seg{display:flex;gap:6px;flex-wrap:wrap}.seg button{height:38px;padding:0 14px;border-radius:19px;border:1px solid var(--bd);background:var(--sf);font-size:12.5px;font-weight:600;color:var(--t2)}.seg button.on{background:var(--pl);border-color:var(--pr);color:var(--ph)}
+/* the Type box of the entry form: a button with the icon and the colour of the choice (it opens the ten choices);
+   under it, the types of that choice as pills of one size — two in a row, three when there are three or more than four */
+.in.tyb{display:flex;align-items:center;gap:8px;padding:0 28px 0 6px;text-align:left;font-size:13px;font-weight:700;line-height:1.15;cursor:pointer;border-color:var(--bd);border-color:color-mix(in srgb,var(--c) 30%,#fff);
+  background:var(--sf) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%235B6676' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 9px center no-repeat}
+.tyb i{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;font-style:normal;background:var(--pl);background:color-mix(in srgb,var(--c) 13%,#fff);color:var(--c)}
+.tyb span{min-width:0;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.tyb:active{transform:scale(.985)}
+.f.tys{margin-top:-4px}
+.f.tys .seg{display:grid;grid-template-columns:1fr 1fr}
+.f.tys .seg:has(button:nth-child(3):last-child),.f.tys .seg:has(button:nth-child(5)){grid-template-columns:repeat(3,1fr)}
+.f.tys .seg button{height:auto;min-height:40px;padding:5px 6px;border-radius:12px;font-size:12px;line-height:1.2;min-width:0;overflow-wrap:anywhere;text-wrap:balance}
+.f.big .fb{width:52px;height:56px;border-radius:13px;font-size:24px}
 .pk{position:relative}.pk .in{padding-right:40px;text-overflow:ellipsis}.pk .dd{position:absolute;right:0;top:0;width:40px;height:42px;border:0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%235B6676' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center no-repeat}
 .pk .ls{position:absolute;left:0;right:0;top:46px;z-index:5;background:var(--sf);border:1px solid var(--bd);border-radius:12px;box-shadow:0 10px 26px rgba(0,0,0,.16);max-height:230px;overflow-y:auto}
 .pk .it{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px;font-size:13.5px;border-bottom:1px solid var(--bl)}.pk .it:hover,.pk .it.on{background:var(--pl)}.pk .it small{color:var(--t2)}.pk .it.add{color:var(--pr);font-weight:700}
