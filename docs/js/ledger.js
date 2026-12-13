@@ -14,17 +14,24 @@
 import { num, r2, lc, ymd, byDateDesc, byDateAsc, MAIN } from './util.js';
 
 export const INCOME_TYPES = ['income', 'profit_received', 'fdr_interest'];
-export const EXPENSE_TYPES = ['expense', 'credit_purchase'];
+export const EXPENSE_TYPES = ['expense', 'credit_purchase', 'gift'];
+// GIFT & DONATION — money given away: an expense like any other (Expense page, Dashboard, a project's cost), with its kind
+// kept on the entry (t.gk). The tax report reads the kind: a Zakat and a Donation are offered for the tax rebate, and
+// all of them go to the "festival and other special expense" line of the yearly expenses.
+export const GIFT_KINDS = [['sadaqah', 'Sadaqah'], ['gift', 'Gift'], ['donation', 'Donation'], ['zakat', 'Zakat'], ['other', 'Other']];
+export const giftKind = t => (t && t.type === 'gift' ? (GIFT_KINDS.find(k => k[0] === t.gk) || GIFT_KINDS[2])[1] : '');
+// the type as it is shown for one entry: a gift says its kind
+export const typeOf = t => (t && t.type === 'gift' ? giftKind(t) + ' (' + TYPE_LABEL.gift + ')' : typeLabel(t ? t.type : ''));
 export const NO_CASH = ['add_receivable', 'add_payable', 'settlement'];
 export const INV_TYPES = ['new_investment', 'profit_received', 'capital_withdrawal'];
 export const IN_TYPES = ['income', 'receive_payment', 'profit_received', 'capital_withdrawal', 'add_receivable'];
 export const SIGNED_TYPES = ['adjustment', 'opening_balance'];
-export const BASIC_TYPES = ['income', 'expense', 'credit_purchase', 'add_receivable', 'add_payable', 'receive_payment', 'make_payment',
+export const BASIC_TYPES = ['income', 'expense', 'gift', 'credit_purchase', 'add_receivable', 'add_payable', 'receive_payment', 'make_payment',
   'advance_payment', 'pay_bill', 'new_investment', 'profit_received', 'capital_withdrawal', 'adjustment', 'opening_balance'];
 // an entry that opens a record of its own (the loan, the deposit, the FDR), and the entries that belong to one
 export const OWNER = { loan_given: 'loan', loan_received: 'loan', new_deposit: 'dep', new_fdr: 'fdr' };
 export const LINKED_TYPES = ['deposit_withdrawal', 'fdr_interest', 'loan_repay_received', 'loan_repay_paid'];
-export const COST_TYPES = ['expense', 'credit_purchase', 'make_payment', 'pay_bill', 'advance_payment'];
+export const COST_TYPES = ['expense', 'gift', 'credit_purchase', 'make_payment', 'pay_bill', 'advance_payment'];
 export const TYPE_LABEL = {
   income: 'Income', expense: 'Expense', credit_purchase: 'Bought on credit (বাকি)', transfer: 'Transfer',
   loan_given: 'Loan Given', loan_received: 'Loan Received', loan_repay_received: 'Loan Repayment Received', loan_repay_paid: 'Loan Repayment Paid',
@@ -32,6 +39,7 @@ export const TYPE_LABEL = {
   advance_payment: 'Advance Payment', pay_bill: 'Pay Bill', new_investment: 'New Investment', profit_received: 'Profit Received',
   capital_withdrawal: 'Capital Withdrawal', new_deposit: 'New Deposit', deposit_withdrawal: 'Deposit / FDR Withdrawal', new_fdr: 'New FDR',
   fdr_interest: 'FDR Interest', adjustment: 'Adjustment', opening_balance: 'Opening Balance', settlement: 'Net Settlement',
+  gift: 'Gift & Donation',
   capital_loss: 'Investment loss'              // not an entry: the capital still in an investment when it was closed (derive → D.invLoss)
 };
 export const typeLabel = t => TYPE_LABEL[t] || String(t || '').replace(/_/g, ' ');
@@ -302,7 +310,7 @@ export function projectEvents(B, D) {
     else if (t.type === 'capital_withdrawal') e.inc = D.invGain[t.id] || 0;            // only what was taken beyond the capital
     else if (t.type === 'add_receivable') e.inc = a;
     else if (t.type === 'receive_payment') e.inc = extra(t, a);                         // what it had left after the dues (see matchDues)
-    else if (t.type === 'expense' || t.type === 'pay_bill' || t.type === 'advance_payment') e.cost = a;
+    else if (t.type === 'expense' || t.type === 'gift' || t.type === 'pay_bill' || t.type === 'advance_payment') e.cost = a;
     else if (t.type === 'add_payable' || t.type === 'credit_purchase') e.cost = a;
     else if (t.type === 'make_payment') e.cost = extra(t, a);
     else return;

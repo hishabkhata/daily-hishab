@@ -1,7 +1,7 @@
 // Daily Hishab — everything that changes the book. Each action checks its input, writes, and returns
 // {ok:true, …} or {error:'message for the user'}. Nothing here touches the screen or the network.
 import { S, get, list, put, patch, remove, batch, getD, setting, setSetting } from './store.js';
-import { BASIC_TYPES, IN_TYPES, SIGNED_TYPES, NO_CASH, INV_TYPES, OWNER, LINKED_TYPES, isLive, accCur, rateOf, typeLabel, refCount, findByName, currencies, owed, duesByProject } from './ledger.js';
+import { BASIC_TYPES, IN_TYPES, SIGNED_TYPES, NO_CASH, INV_TYPES, OWNER, LINKED_TYPES, GIFT_KINDS, giftKind, isLive, accCur, rateOf, typeLabel, refCount, findByName, currencies, owed, duesByProject } from './ledger.js';
 import * as cards from './cards.js';
 import { num, r2, str, lc, uid, today, isDate, MAIN } from './util.js';
 
@@ -96,7 +96,7 @@ function buildBasic(d, self) {
     if (paid > 0 && !acct) return err('Select the account you paid from');
     if (paid === 0) acct = '';
     amount = -bdt;
-  } else if (!acct && !noCash && ['income', 'expense', 'receive_payment', 'make_payment', 'advance_payment', 'pay_bill', 'profit_received', 'capital_withdrawal', 'opening_balance', 'adjustment'].indexOf(type) >= 0) return err('Select an account');
+  } else if (!acct && !noCash && ['income', 'expense', 'gift', 'receive_payment', 'make_payment', 'advance_payment', 'pay_bill', 'profit_received', 'capital_withdrawal', 'opening_balance', 'adjustment'].indexOf(type) >= 0) return err('Select an account');
   let cat = str(d.cat), sub = str(d.sub);
   if (INV_TYPES.indexOf(type) >= 0) { cat = ''; sub = ''; }
   if (cat && !get('cat', cat)) return err('Category not found');
@@ -104,7 +104,8 @@ function buildBasic(d, self) {
   let fee = Math.max(0, num(d.fee)), feeFx = null;
   if (!feeAllowed(type) || !acct) fee = 0;
   if (fee > 0 && fx && fx.c !== 'BDT' && !d.feeIsBdt) { feeFx = { c: fx.c, a: fee, r: rate }; fee = r2(fee * rate); }
-  const t = { date: d.date, desc: str(d.desc) || typeLabel(type), type, cat, sub, acc: acct, amt: amount, person, prj, inv,
+  const gk = type === 'gift' ? (GIFT_KINDS.some(k => k[0] === str(d.gk)) ? str(d.gk) : 'donation') : '';       // a gift keeps its kind
+  const t = { date: d.date, desc: str(d.desc) || (gk ? giftKind({ type, gk }) : typeLabel(type)), type, gk: gk || undefined, cat, sub, acc: acct, amt: amount, person, prj, inv,
     note: str(d.note), ref: str(d.ref), fee: r2(fee), feeCat: fee > 0 ? feeCatId(d.feeCat) : '' };
   if (fx) t.fx = fx; if (paid !== undefined) t.paid = paid; if (noCash) t.so = 1;
   return { t, feeFx };
@@ -276,7 +277,7 @@ export function autoDesc(t) {
   const n = { loan_given: 'Loan Given: ', loan_received: 'Loan Received: ', new_deposit: 'New Deposit: ', new_fdr: 'New FDR: ', loan_repay_received: 'Loan Repayment: ', loan_repay_paid: 'Loan Repayment: ', fdr_interest: 'FDR Interest: ' }[t.type];
   const rec = t.link ? get('loan', t.link) || get('dep', t.link) || get('fdr', t.link) : null;
   if (t.type === 'deposit_withdrawal') return rec ? (get('fdr', t.link) ? 'FDR Encashed: ' : 'Deposit Withdrawal: ') + rec.name : '';
-  return n ? (rec ? n + rec.name : '') : t.type === 'transfer' ? 'Transfer' : typeLabel(t.type);
+  return n ? (rec ? n + rec.name : '') : t.type === 'transfer' ? 'Transfer' : t.type === 'gift' ? giftKind(t) : typeLabel(t.type);
 }
 const REC_NAME = { loan: 'loan', dep: 'deposit', fdr: 'FDR' };
 // Edit an entry — ANY type, and the type itself. The entry keeps its id, so its service fee, its place in the lists and its
@@ -390,7 +391,9 @@ export function addAccount(d) {
   });
 }
 export function addPerson(d) { d = d || {}; const name = str(d.name); if (!name) return err('Name required'); if (taken('ppl', name)) return err('"' + name + '" already exists');
-  return ok({ id: put('ppl', { id: uid('P'), name, type: d.type === 'Business' ? 'Business' : 'Individual', contact: str(d.contact), color: d.color || '#4F46E5', st: 'Active' }).id }); }
+  return ok({ id: put('ppl', { id: uid('P'), name, type: PPL_KINDS.indexOf(d.type) >= 0 ? d.type : 'Individual', contact: str(d.contact), color: d.color || '#4F46E5', st: 'Active' }).id }); }
+// a person is a Person (Individual), a Business or an Organization — the tab it is listed under on the People page
+export const PPL_KINDS = ['Individual', 'Business', 'Organization'];
 export function addCategory(d) {
   d = d || {}; const name = str(d.name), type = d.type === 'income' ? 'income' : 'expense', parent = str(d.parent);
   if (!name) return err('Name required');

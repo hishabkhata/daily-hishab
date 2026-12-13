@@ -2,16 +2,16 @@
 import { S, get, list, getD, setting } from './store.js';
 import * as A from './actions.js';
 import { form, toast, h, acts } from './ui.js';
-import { accCur, rateOf, symOf, currencies, standing, owed, duesByProject, typeLabel, INV_TYPES, isLive, OWNER } from './ledger.js';
+import { accCur, rateOf, symOf, currencies, standing, owed, duesByProject, typeLabel, INV_TYPES, isLive, OWNER, GIFT_KINDS } from './ledger.js';
 import { num, r2, money, today, units, isDate, niceDate, MAIN } from './util.js';
 import * as ads from './ads.js';
 
 const SPECIAL = ['new_deposit', 'new_fdr', 'deposit_withdrawal', 'fdr_interest', 'loan_given', 'loan_received', 'loan_repay_received', 'loan_repay_paid'];
 const LINKED = ['deposit_withdrawal', 'fdr_interest', 'loan_repay_received', 'loan_repay_paid'];
-const PERSON_TYPES = ['add_receivable', 'add_payable', 'receive_payment', 'make_payment', 'advance_payment', 'pay_bill', 'loan_given', 'loan_received', 'new_investment', 'profit_received', 'capital_withdrawal', 'income', 'expense'];
+const PERSON_TYPES = ['add_receivable', 'add_payable', 'receive_payment', 'make_payment', 'advance_payment', 'pay_bill', 'loan_given', 'loan_received', 'new_investment', 'profit_received', 'capital_withdrawal', 'income', 'expense', 'gift'];
 const PERSON_REQ = ['add_receivable', 'add_payable', 'receive_payment', 'make_payment', 'loan_given', 'loan_received'];
 const TYPE_OPTS = [
-  { group: 'Basic', items: [['income', 'Income'], ['expense', 'Expense'], ['transfer', 'Transfer']] },
+  { group: 'Basic', items: [['income', 'Income'], ['expense', 'Expense'], ['gift', 'Gift & Donation'], ['transfer', 'Transfer']] },
   { group: 'Loans', items: [['loan_given', 'Loan Given'], ['loan_received', 'Loan Received'], ['loan_repay_received', 'Loan Repayment Received'], ['loan_repay_paid', 'Loan Repayment Paid']] },
   { group: 'Payments & dues', items: [['add_receivable', 'Add Receivable (no cash)'], ['add_payable', 'Add Payable (no cash)'], ['receive_payment', 'Receive Payment (পেলাম)'], ['make_payment', 'Make Payment (দিলাম)'], ['advance_payment', 'Advance Payment'], ['pay_bill', 'Pay Bill']] },
   { group: 'Investment', items: [['new_investment', 'New Investment'], ['profit_received', 'Profit Received'], ['capital_withdrawal', 'Capital Withdrawal']] },
@@ -20,7 +20,7 @@ const TYPE_OPTS = [
 const ACC_KIND = { cash: 'Cash', bank: 'Bank', mfs: 'Mobile banking', wallet: 'Wallet', cc: 'Credit card' };
 
 export const accOpts = filter => list('acc').filter(a => a.st !== 'Inactive' && (!filter || filter(a))).map(a => ({ id: a.id, label: a.name, sub: (ACC_KIND[a.type] || a.type) + ((a.cur || 'BDT') !== 'BDT' ? ' · ' + a.cur : '') }));
-export const personOpts = () => list('ppl').filter(p => p.st !== 'Inactive').map(p => ({ id: p.id, label: p.name })).sort((a, b) => a.label.localeCompare(b.label));
+export const personOpts = () => list('ppl').filter(p => p.st !== 'Inactive').map(p => ({ id: p.id, label: p.name, sub: p.type === 'Business' ? 'business' : p.type === 'Organization' ? 'organization' : '' })).sort((a, b) => a.label.localeCompare(b.label));
 export const catOpts = type => list('cat').filter(c => c.type === type && !c.parent).map(c => ({ id: c.id, label: c.name }));
 export const subOpts = (type, catId) => list('cat').filter(c => c.type === type && c.parent && (!catId || c.parent === catId)).map(c => ({ id: c.id, label: c.name, sub: catId ? '' : (get('cat', c.parent) || {}).name }));
 export const prjOpts = () => list('prj').map(p => ({ id: p.id, label: p.name, sub: p.st === 'Completed' ? 'completed' : '' }));
@@ -38,10 +38,11 @@ const defaultFeeCat = () => { const c = list('cat').find(x => x.type === 'expens
 const fail = r => (r && r.error) || '';
 
 // ---------------------------------------------------------------- small "add" forms (also opened from inside the entry form)
-export function personForm(name, done, id) {
+export function personForm(name, done, id, kind) {
   const p = id ? get('ppl', id) : null;
-  form({ title: p ? 'Edit person' : 'Add person / organization', values: { name: p ? p.name : name || '', type: p ? p.type : 'Individual', contact: p ? p.contact : '' }, focus: 'name',
-    fields: [{ k: 'name', label: 'Name', req: true }, { k: 'type', label: 'Type', type: 'seg', opts: [['Individual', 'Person'], ['Business', 'Business / shop']] }, { k: 'contact', label: 'Phone / contact', mode: 'tel' }],
+  const K = { Business: 'business', Organization: 'organization' };
+  form({ title: p ? 'Edit ' + (K[p.type] || 'person') : K[kind] ? 'Add ' + K[kind] : 'Add person / organization', values: { name: p ? p.name : name || '', type: p ? (A.PPL_KINDS.indexOf(p.type) >= 0 ? p.type : 'Individual') : K[kind] ? kind : 'Individual', contact: p ? p.contact : '' }, focus: 'name',
+    fields: [{ k: 'name', label: 'Name', req: true }, { k: 'type', label: 'Type', type: 'seg', opts: [['Individual', 'Person'], ['Business', 'Business'], ['Organization', 'Organization']], hint: () => 'Decides its tab in the list of people (Debts & Credits).' }, { k: 'contact', label: 'Phone / contact', mode: 'tel' }],
     onSubmit: (v, F) => { const r = p ? A.updateMaster('ppl', id, v) : A.addPerson(v); if (r.error) return r.error; F.close(); toast('Saved ✓'); if (done) done(r.id); } });
 }
 export function categoryForm(type, parent, name, done, id) {
@@ -171,10 +172,11 @@ export function openEntry(pre = {}) {
   if (edit && edit.so) { setoffEdit(edit); return; }
   if (edit && edit.type === 'settlement') { settlementForm(edit); return; }
   const B = S.B, v = { type: pre.type || 'expense', date: today(), credit: !!pre.credit, cur: 'BDT', amount: pre.amount || '', rate: '', acc: pre.acc || '', from: pre.from || '', to: pre.to || '', cat: '', sub: '', person: pre.person || '', prj: '', inv: pre.inv || '',
-    link: pre.link || '', paid: '', alloc: false, al_d0: '', al_d1: '', al_d2: '', al_d3: '', al_l0: '', al_l1: '', al_l2: '', al_l3: '', al_new: '', al_kind: 'exp', al_cat: '', al_sub: '', al_lname: '', feeOn: false, feeType: 'amt', fee: '', feeCat: defaultFeeCat(), desc: pre.desc || '', ref: '', note: '', name: '', bank: '', srate: '', maturity: '', due: '', reason: '' };
+    link: pre.link || '', paid: '', alloc: false, al_d0: '', al_d1: '', al_d2: '', al_d3: '', al_l0: '', al_l1: '', al_l2: '', al_l3: '', al_new: '', al_kind: 'exp', al_cat: '', al_sub: '', al_lname: '', rn: 0, ra1: '', rk1: 'exp', rc1: '', rs1: '', rl1: '', ra2: '', rk2: 'exp', rc2: '', rs2: '', rl2: '', ra3: '', rk3: 'exp', rc3: '', rs3: '', rl3: '',
+    onPerson: false, onPrj: false, onMore: false, ek: pre.credit ? 'credit' : 'paid', gk: 'sadaqah', ma_n: 0, ma_a1: '', ma_m1: '', ma_a2: '', ma_m2: '', ma_a3: '', ma_m3: '', feeOn: false, feeType: 'amt', fee: '', feeCat: defaultFeeCat(), desc: pre.desc || '', ref: '', note: '', name: '', bank: '', srate: '', maturity: '', due: '', reason: '' };
   if (edit) {
     const own = OWNER[edit.type], rec = (own && get(own, edit.link)) || {}, feeRow = B.tx['F' + edit.id], abs = Math.abs(num(edit.amt));
-    Object.assign(v, { type: edit.type === 'credit_purchase' ? 'expense' : edit.type, credit: edit.type === 'credit_purchase', date: edit.date, acc: edit.acc || '', cat: edit.cat || '', sub: edit.sub || '', person: edit.person || '', prj: edit.prj || '', inv: edit.inv || '',
+    Object.assign(v, { type: edit.type === 'credit_purchase' ? 'expense' : edit.type, credit: edit.type === 'credit_purchase', ek: edit.type === 'credit_purchase' ? 'credit' : 'paid', gk: edit.gk || 'donation', date: edit.date, acc: edit.acc || '', cat: edit.cat || '', sub: edit.sub || '', person: edit.person || '', prj: edit.prj || '', inv: edit.inv || '',
       link: own ? '' : edit.link || '', desc: edit.desc === A.autoDesc(edit) ? '' : edit.desc || '', ref: edit.ref || '', note: edit.note || '', paid: edit.paid || '' });
     const signed = edit.type === 'adjustment' || edit.type === 'opening_balance';
     if (edit.type === 'transfer') Object.assign(v, { acc: '', from: edit.acc || '', to: edit.to || '', amount: edit.fx && edit.fx.a ? edit.fx.a : abs, rate: edit.rate || '' });
@@ -185,10 +187,39 @@ export function openEntry(pre = {}) {
     v.fee = !(num(edit.fee) > 0) ? '' : feeRow && isLive(feeRow) && feeRow.fx && feeRow.fx.a ? feeRow.fx.a : edit.fx && edit.fx.r && edit.type !== 'credit_purchase' ? r2(edit.fee / edit.fx.r) : edit.fee;
     v.feeOn = num(edit.fee) > 0; if (edit.feeCat) v.feeCat = edit.feeCat;
   }
+  // what is behind a tick box starts open when there is something in it
+  v.onPerson = !!v.person; v.onPrj = !!v.prj; v.onMore = !!(v.ref || v.note);
   const t = () => v.type, isTr = () => t() === 'transfer', isSp = () => SPECIAL.indexOf(t()) >= 0, shIn = () => INV_TYPES.indexOf(t()) >= 0, noAcct = () => t() === 'add_receivable' || t() === 'add_payable', isBaki = () => t() === 'expense' && v.credit;
   const catType = () => (['income', 'receive_payment', 'add_receivable', 'profit_received'].indexOf(t()) >= 0 ? 'income' : 'expense');
   const bdtOnly = () => isSp() || isBaki() || noAcct() || isTr();
   const hasCat = () => !isTr() && !isSp() && !shIn(), hasPerson = () => PERSON_TYPES.indexOf(t()) >= 0, hasPrj = () => !isTr() && !isSp() && !noAcct();
+  // PERSON and PROJECT are behind two tick boxes in one row — the person at the left, the project at the right. Where the
+  // entry is about a person (a loan, a purchase on credit, a due, a payment) the person box is open already: its tick is
+  // set and locked. REFERENCE and NOTES are behind one tick box.
+  const personReq = () => isBaki() || PERSON_REQ.indexOf(t()) >= 0, personOn = () => hasPerson() && (personReq() || !!v.onPerson), prjOn = () => hasPrj() && !!v.onPrj;
+  let autoPerson = false;
+  const onSync = F => { const set = F ? F.set : (k, x) => { v[k] = x; };
+    if (hasPerson() && personReq()) { if (!v.onPerson) { autoPerson = true; set('onPerson', true); } }
+    else if (autoPerson) { autoPerson = false; if (!v.person && v.onPerson) set('onPerson', false); } };
+  onSync(null);
+  const moneyIn = () => ['income', 'receive_payment', 'profit_received', 'capital_withdrawal'].indexOf(t()) >= 0;
+  // SEVERAL ACCOUNTS — one amount paid from (or received into) more than one account. "+" at the right of the Account box adds
+  // a line (account + amount), "×" removes it. The first account takes what is left of the amount. Each account's share is
+  // saved as an entry of its own, tied together (A.saveParts). For money in the main currency, on a new entry.
+  const MA = [1, 2, 3], canMulti = () => !edit && !isTr() && !isSp() && !noAcct() && !isBaki() && v.cur === 'BDT' && t() !== 'adjustment' && t() !== 'opening_balance';
+  const maOn = () => canMulti() && v.ma_n > 0, maSum = () => r2(MA.slice(0, v.ma_n).reduce((a, i) => a + num(v['ma_m' + i]), 0)), maMain = () => r2(Math.abs(num(v.amount)) - maSum());
+  const maList = () => { const rows = MA.slice(0, v.ma_n).map(i => ({ acc: v['ma_a' + i], a: num(v['ma_m' + i]) }));
+    if (rows.some(x => !x.acc || !(x.a > 0))) return 'Choose the account and type the amount on each added account line (or remove the line with ×)';
+    if (!v.acc) return 'Choose: Account';
+    if (!(maMain() > 0.004)) return 'The added accounts take the whole amount (' + money(maSum()) + ' of ' + money(Math.abs(num(v.amount))) + ') — nothing is left for ' + ((get('acc', v.acc) || {}).name || 'the first account') + '. Lower an amount, or remove a line with ×.';
+    const all = [{ acc: v.acc, a: maMain() }].concat(rows); if (new Set(all.map(x => x.acc)).size !== all.length) return 'The same account is chosen twice';
+    return all; };
+  // the parts of a payment (each with its amount), given to the accounts in order: a part that one account cannot cover
+  // is cut in two. A new loan is one record, so it is given whole to an account that can cover it.
+  const spread = (parts, accs) => { const left = accs.map(x => ({ acc: x.acc, a: x.a })), out = [], whole = q => q.type === 'loan_given' || q.type === 'loan_received', at = new Map();
+    for (const q of parts) if (whole(q)) { const a0 = left.find(x => x.a >= q.amount - 0.004); if (!a0) return { error: 'A new loan comes from one account: none of the accounts here has ' + money(q.amount) + ' of this payment. Change the account amounts.' }; a0.a = r2(a0.a - q.amount); at.set(q, a0.acc); }
+    for (const q of parts) { if (whole(q)) { out.push(Object.assign({}, q, { acc: at.get(q) })); continue; } let need = q.amount; for (const x of left) { if (need <= 0.004) break; if (x.a <= 0.004) continue; const m = Math.min(x.a, need); x.a = r2(x.a - m); need = r2(need - m); out.push(Object.assign({}, q, { acc: x.acc, amount: m })); } }
+    return { parts: out }; };
   const fromCur = () => (v.from ? accCur(B, v.from) : 'BDT'), toCur = () => (v.to ? accCur(B, v.to) : 'BDT');
   const sym = c => symOf(B, c).trim();
   const recvCalc = () => { const a = num(v.amount), r = num(v.rate), fc = fromCur(), tc = toCur(); if (fc === tc) return a; if (!(r > 0)) return 0; return r2(fc === 'BDT' ? a / r : tc === 'BDT' ? a * r : a * r / (rateOf(B, tc) || 1)); };
@@ -229,7 +260,12 @@ export function openEntry(pre = {}) {
   // own), an advance, or a new loan to that person. (For a payment received: a new income, a payment on account, a loan from them.)
   const whoName = () => (get('ppl', v.person) || {}).name || '';
   const restOpts = () => (paying() ? [['exp', 'Expense — new work or service'], ['adv', 'Advance payment'], ['loan', 'A loan to ' + whoName()]] : [['exp', 'Income — new sale or work'], ['adv', 'Payment on account (advance)'], ['loan', 'A loan from ' + whoName()]]);
-  const restCatType = () => (paying() ? 'expense' : 'income'), restHasCat = () => alOn() && (v.al_kind === 'exp' || (v.al_kind === 'adv' && paying()));
+  const restCatType = () => (paying() ? 'expense' : 'income'), kindCat = k => k === 'exp' || (k === 'adv' && paying()), restHasCat = () => alOn() && kindCat(v.al_kind);
+  // SEVERAL PURPOSES — the rest can be divided: "+" at the right of "The rest goes to" adds a line (amount + where it goes),
+  // "×" removes it. The first purpose takes what is left of the rest. So one payment can be a loan repayment, a new loan
+  // and a purchase together.
+  const RL = [1, 2, 3], restOn = i => alOn() && i <= v.rn, restSum = () => r2(RL.slice(0, v.rn).reduce((a, i) => a + num(v['ra' + i]), 0)), restMain = () => r2(alRest() - (alOn() ? restSum() : 0));
+  const restKinds = () => [v.al_kind].concat(RL.slice(0, v.rn).map(i => v['rk' + i])), restAllLoan = () => alOn() && restKinds().every(k => k === 'loan');
   // filled in at first: the dues (those of the project chosen in the Project box before the others); a loan only when the user types it
   const alFill = F => { let left = Math.min(Math.abs(num(v.amount)), alDue()); const rows = alDues(), order = rows.map((x, i) => i).sort((a, b) => (rows[b].k && rows[b].k === v.prj ? 1 : 0) - (rows[a].k && rows[a].k === v.prj ? 1 : 0)), val = {};
     const set = F ? F.set : (k, x) => { v[k] = x; };
@@ -243,26 +279,45 @@ export function openEntry(pre = {}) {
   let lastAcc = v.acc;
   form({
     title: edit ? 'Edit Entry' : 'Add Entry', submit: edit ? 'Save Edit' : 'Save', values: v, focus: edit ? 'reason' : 'amount',
-    acts: { setoff: (vv, F) => setoffForm(v.person, () => { if (alOn()) alFill(F); v.al_new = alOn() ? alRest() : ''; F.refresh(); }) },
-    fields: [
+    acts: Object.assign({ setoff: (vv, F) => setoffForm(v.person, () => { if (alOn()) alFill(F); v.al_new = alOn() ? alRest() : ''; F.refresh(); }),
+      // "+" adds a line, "×" removes that line (the lines after it move up)
+      addAcc: (vv, F) => { if (!canMulti() || v.ma_n >= MA.length) return; v.ma_n++; const acc = v.acc; if (acc && accCur(B, acc) !== 'BDT') F.set('acc', ''); F.refresh(); },
+      addRest: (vv, F) => { if (!alOn() || v.rn >= RL.length) return; v.rn++; F.set('rk' + v.rn, v.al_kind === 'loan' ? 'exp' : 'loan'); F.refresh(); const el = F.L.el.querySelector('[data-k="ra' + v.rn + '"]'); if (el) el.focus(); } },
+      MA.reduce((o, i) => { o['delAcc' + i] = (vv, F) => { for (let j = i; j < MA.length; j++) { F.set('ma_a' + j, v['ma_a' + (j + 1)] || ''); F.set('ma_m' + j, v['ma_m' + (j + 1)] || ''); } F.set('ma_a' + MA.length, ''); F.set('ma_m' + MA.length, ''); v.ma_n = Math.max(0, v.ma_n - 1); F.refresh(); }; return o; }, {}),
+      RL.reduce((o, i) => { o['delRest' + i] = (vv, F) => { const K = ['ra', 'rk', 'rc', 'rs', 'rl']; for (let j = i; j < RL.length; j++) K.forEach(k => F.set(k + j, v[k + (j + 1)] || (k === 'rk' ? 'exp' : ''))); K.forEach(k => F.set(k + RL.length, k === 'rk' ? 'exp' : '')); v.rn = Math.max(0, v.rn - 1); F.refresh(); }; return o; }, {})),
+    fields: [].concat([
       { k: 'reason', label: 'Reason for this edit', req: () => !!edit, show: () => !!edit, ph: 'e.g. wrong amount' },
       { k: 'type', label: 'Type', type: 'select', half: true, opts: TYPE_OPTS, hint: () => (edit && t() !== typeOf() ? 'Was: ' + h(typeLabel(edit.type)) + ' — it will be saved as this type.' : '') },
       { k: 'date', label: 'Date', type: 'date', half: true, req: true },
-      { k: 'credit', type: 'check', text: 'Bought on credit (বাকি) — all or part is still owed', show: () => t() === 'expense' },
+      // the kind of the type, where it has kinds: an expense is paid now or bought on credit; a gift is a Sadaqah, a Gift, a Donation, a Zakat …
+      { k: 'ek', type: 'seg', opts: [['paid', 'Paid now'], ['credit', 'On credit (বাকি)']], show: () => t() === 'expense', hint: () => (isBaki() ? 'All or part is still owed. Type below what was paid now.' : '') },
+      { k: 'gk', type: 'seg', opts: GIFT_KINDS, show: () => t() === 'gift', hint: () => (v.gk === 'zakat' || v.gk === 'donation' ? 'An expense. The tax report also offers it for the rebate (Zakat fund / donations).' : 'An expense. The tax report lists it with the year’s special expenses.') },
       { k: 'cur', label: 'Entered in', type: 'seg', opts: () => [['BDT', MAIN.sym.trim() + ' ' + MAIN.code]].concat(currencies(B).map(c => [c.code, c.symbol + ' ' + c.code])), show: () => !bdtOnly() && currencies(B).length > 0 },
       { k: 'from', label: 'From account', type: 'pick', req: isTr, show: isTr, opts: () => accOpts(), add: { label: '+ Add account', fn: (x, vv, done) => accountForm(done) } },
       { k: 'to', label: 'To account', type: 'pick', req: isTr, show: isTr, opts: () => accOpts(a => a.id !== v.from), add: { label: '+ Add account', fn: (x, vv, done) => accountForm(done) } },
-      { k: 'amount', type: 'num', half: true, ph: '0',
+      { k: 'amount', type: 'num', cls: 'big', ph: '0', half: () => isBaki() || (isTr() ? fromCur() !== toCur() : !bdtOnly() && v.cur !== 'BDT'),
         label: () => (isTr() ? 'Amount sent (' + sym(fromCur()) + ')' : t() === 'new_deposit' || t() === 'new_fdr' ? 'Principal (' + MAIN.sym.trim() + ')' : 'Amount (' + sym(bdtOnly() ? 'BDT' : v.cur) + ')'),
         hint: () => (t() === 'adjustment' || t() === 'opening_balance' ? 'Use a minus amount to lower the balance.' : t() === 'deposit_withdrawal' ? 'Total received (principal + profit). Leave 0 to use the principal.' : noAcct() ? 'Records a due only — no account balance changes.' : ''),
         req: () => t() !== 'deposit_withdrawal' },
       { k: 'rate', type: 'num', half: true, label: () => '1 ' + (isTr() ? (fromCur() !== 'BDT' ? fromCur() : toCur()) : v.cur) + ' = ' + MAIN.sym.trim(), show: () => (isTr() ? fromCur() !== toCur() : !bdtOnly() && v.cur !== 'BDT'),
         req: true, hint: () => (isTr() ? (num(v.amount) && num(v.rate) ? 'Arrives: <b>' + units(recvCalc(), sym(toCur())) + '</b>' : '') : num(v.amount) && num(v.rate) ? '= <b>' + money(num(v.amount) * num(v.rate)) + '</b>' : '') },
       { k: 'paid', type: 'num', half: true, label: 'Paid now (' + MAIN.sym.trim() + ')', show: isBaki, ph: '0', hint: () => 'Still owed (বাকি): <b>' + money(Math.max(0, num(v.amount) - num(v.paid))) + '</b>' },
+      { k: 'feeOn', type: 'check', text: 'Service fee', show: () => A.feeAllowed(t()) },
+      { k: 'feeType', type: 'seg', grp: 'fee', label: 'Fee as', opts: [['amt', 'Amount'], ['pct', 'Percent %']], show: () => v.feeOn && A.feeAllowed(t()) },
+      { k: 'fee', type: 'num', half: true, grp: 'fee', label: () => (v.feeType === 'pct' ? 'Fee (%)' : 'Fee (' + feeSym() + ')'), show: () => v.feeOn && A.feeAllowed(t()),
+        hint: () => { const f = feeAmt(); if (!f) return v.feeType === 'pct' && num(v.fee) && !feeBase() ? 'Enter the amount first' : ''; const pre = v.feeType === 'pct' ? 'Fee = <b>' + units(f, feeSym()) + '</b>' : ''; if (isTr()) return pre;
+          const r = !bdtOnly() && v.cur !== 'BDT' ? num(v.rate) : 1, a = (isBaki() ? num(v.paid) : num(v.amount)) * r, isIn = ['income', 'receive_payment', 'profit_received', 'capital_withdrawal'].indexOf(t()) >= 0; return (pre ? pre + ' · ' : '') + (isIn ? 'Net received: ' : 'Total out: ') + '<b>' + money(isIn ? a - f * r : a + f * r) + '</b>'; } },
+      { k: 'feeCat', type: 'pick', half: true, grp: 'fee', label: 'Fee category', show: () => v.feeOn && A.feeAllowed(t()), opts: () => catOpts('expense'), add: catAdd('expense') },
       { k: 'link', type: 'select', label: () => (t() === 'deposit_withdrawal' ? 'Deposit / FDR' : t() === 'fdr_interest' ? 'FDR' : t() === 'loan_repay_received' ? 'Loan you gave' : 'Loan you took'), show: () => LINKED.indexOf(t()) >= 0, req: true, opts: () => linkOpts(t(), edit) },
-      { k: 'acc', type: 'pick', show: () => !isTr() && !noAcct(), opts: () => accOpts(isSp() ? a => (a.cur || 'BDT') === 'BDT' : null), add: { label: '+ Add account', fn: (x, vv, done) => accountForm(done) },
+      { k: 'acc', type: 'pick', show: () => !isTr() && !noAcct(), opts: () => accOpts(isSp() || maOn() ? a => (a.cur || 'BDT') === 'BDT' : null), add: { label: '+ Add account', fn: (x, vv, done) => accountForm(done) },
+        btn: { fa: 'addAcc', text: '+', label: 'Add another account', show: () => canMulti() && v.ma_n < MA.length },
+        hint: () => (maOn() ? (maMain() > 0.004 ? '<b>' + money(maMain()) + '</b> ' + (moneyIn() ? 'into' : 'from') + ' this account — what is left of the amount.' : num(v.amount) ? '<span class="neg">The added accounts take the whole amount — nothing is left for this one.</span>' : 'Enter the amount first.') : ''),
         label: () => (isBaki() ? 'Paid from account (only if “Paid now” is more than 0)' : t() === 'new_investment' ? 'Account (leave empty if no cash moved)' : t() === 'deposit_withdrawal' ? 'Receive into account' : t() === 'fdr_interest' ? 'Interest credited to' : 'Account'),
         req: () => !isBaki() && t() !== 'new_investment' && t() !== 'new_deposit' && t() !== 'new_fdr' && t() !== 'loan_given' && t() !== 'loan_received' },
+    ].concat([].concat.apply([], MA.map(i => [
+      { k: 'ma_a' + i, type: 'pick', half: true, col: 1, grp: 'ma', label: 'Another account', show: () => maOn() && i <= v.ma_n, add: { label: '+ Add account', fn: (x, vv, done) => accountForm(done) },
+        opts: () => accOpts(a => (a.cur || 'BDT') === 'BDT' && a.id !== v.acc && !MA.some(o => o !== i && o <= v.ma_n && v['ma_a' + o] === a.id)) },
+      { k: 'ma_m' + i, type: 'num', half: true, col: 2, grp: 'ma', ph: '0', label: 'Amount (' + MAIN.sym.trim() + ')', show: () => maOn() && i <= v.ma_n, btn: { fa: 'delAcc' + i, text: '×', label: 'Remove this account' } }])), [
       { k: 'name', label: () => (t().indexOf('loan') === 0 ? 'Loan name' : 'Name'), show: () => ['new_deposit', 'new_fdr', 'loan_given', 'loan_received'].indexOf(t()) >= 0, req: true, ph: 'e.g. DPS — City Bank' },
       { k: 'bank', label: 'Bank', half: true, show: () => t() === 'new_deposit' || t() === 'new_fdr' },
       { k: 'srate', label: 'Rate % a year', type: 'num', half: true, show: () => ['new_deposit', 'new_fdr', 'loan_given', 'loan_received'].indexOf(t()) >= 0 },
@@ -274,9 +329,13 @@ export function openEntry(pre = {}) {
       { k: 'inv', label: 'Investment', type: 'pick', show: shIn, req: shIn, opts: invOpts, add: { label: '+ Add investment', fn: (x, vv, done) => investmentForm(x, done) },
         hint: () => { if (t() !== 'capital_withdrawal' || !v.inv || !getD().inv[v.inv]) return ''; const r = !bdtOnly() && v.cur !== 'BDT' ? num(v.rate) : 1, a = r2(Math.abs(num(v.amount)) * r), cap = r2(getD().inv[v.inv].cap + (edit && edit.type === 'capital_withdrawal' && edit.inv === v.inv ? Math.abs(num(edit.amt)) - (getD().invGain[edit.id] || 0) : 0));
           return 'Capital still in it: <b>' + money(cap) + '</b>.' + (a > cap + 0.004 ? ' The ' + money(a - cap) + ' beyond it is not capital — it will be counted as <b>profit</b> (income).' : ''); } },
-      { k: 'person', type: 'pick', none: '— None —', show: hasPerson, opts: personOpts, add: { label: '+ Add person', fn: (x, vv, done) => personForm(x, done) },
-        label: () => (shIn() ? 'Partner / Person (optional)' : 'Person / Organization' + (isBaki() || PERSON_REQ.indexOf(t()) >= 0 ? '' : ' (optional)')), req: () => isBaki() || PERSON_REQ.indexOf(t()) >= 0 },
-      { k: 'pinfo', type: 'html', show: () => !!v.person && hasPerson(), html: () => { const s = alSt(); return standingHtml(v.person) + (s && s.recv > 0 && s.pay > 0 ? '<button type="button" class="btn s w" style="margin:-4px 0 10px;height:auto;min-height:34px;white-space:normal;padding:6px 10px" data-fa="setoff">Set off — reduce what ' + h(whoName()) + ' owes you by what you owe (no cash)</button>' : ''); } },
+      { k: 'onPerson', type: 'check', half: true, col: 1, text: () => (shIn() ? 'Partner / person' : 'Person / organization'), show: hasPerson, dis: personReq },
+      { k: 'onPrj', type: 'check', half: true, col: 2, text: 'Project', show: () => hasPrj() && !restAllLoan() },
+      { k: 'person', type: 'pick', half: true, col: 1, grp: 'pp', none: '— None —', show: personOn, opts: personOpts, add: { label: '+ Add person', fn: (x, vv, done) => personForm(x, done) },
+        label: () => (shIn() ? 'Partner / Person' : 'Person / Organization'), req: personReq },
+      { k: 'prj', label: () => (alOn() ? 'Project of the rest' : 'Project'), type: 'pick', half: true, col: 2, grp: 'pp', none: '— None —', show: () => prjOn() && !restAllLoan(), opts: prjOpts, add: { label: '+ Add project', fn: (x, vv, done) => projectForm(x, done) },
+        hint: () => (alOn() ? 'For “the rest” only. Each dues line is saved for its own project.' : '') },
+      { k: 'pinfo', type: 'html', show: () => !!v.person && personOn(), html: () => { const s = alSt(); return standingHtml(v.person) + (s && s.recv > 0 && s.pay > 0 ? '<button type="button" class="btn s w" style="margin:-4px 0 10px;height:auto;min-height:34px;white-space:normal;padding:6px 10px" data-fa="setoff">Set off — reduce what ' + h(whoName()) + ' owes you by what you owe (no cash)</button>' : ''); } },
       { k: 'alloc', type: 'check', text: 'Allocate — choose what this payment is for', show: canAlloc,
         hint: () => (mustAlloc() ? '<b>' + money(alExtra()) + '</b> of this ' + (alDue() > 0 ? 'is more than the dues' + (alBy().later > 0.004 ? ' open on this date' : '') + ' (' + money(alDue()) + ')' : 'is not for a due' + (alBy().later > 0.004 ? ' open on this date' : ' — nothing is owed')) + '. Choose below where it goes: extra money is always allocated.'
           : alOn() ? 'Type how much goes where. What is left is “the rest” — choose below where it goes.'
@@ -287,29 +346,34 @@ export function openEntry(pre = {}) {
       .concat(AL.map((k, i) => ({ k, type: 'num', ph: '0', label: () => { const l = alLoans()[i]; return l ? 'Loan repayment — ' + l.name + ' — ' + money(l.left) + ' left' : ''; }, show: () => alOn() && !!alLoans()[i] })), [
       { k: 'al_new', type: 'num', ro: true, label: 'The rest of the money', show: alOn,
         hint: () => (alRest() < 0 ? '<span class="neg">' + money(-alRest()) + ' more is allocated than the amount.</span>' : !num(v.amount) ? 'Enter the amount first.' : '') },
-      { k: 'al_kind', type: 'select', label: 'The rest goes to', show: alOn, opts: restOpts },
+      { k: 'al_kind', type: 'select', label: 'The rest goes to', show: alOn, opts: restOpts, btn: { fa: 'addRest', text: '+', label: 'Divide the rest: add another purpose', show: () => alOn() && v.rn < RL.length },
+        hint: () => (v.rn > 0 ? (restMain() > 0.004 ? '<b>' + money(restMain()) + '</b> goes here — what is left of the rest.' : restMain() < -0.004 ? '<span class="neg">The lines below take ' + money(-restMain()) + ' more than the rest.</span>' : 'Nothing is left for this one: the lines below take the whole rest.') : '') },
       { k: 'al_cat', label: 'Category of the rest', type: 'pick', half: true, show: restHasCat, opts: () => catOpts(restCatType()), add: catAdd(restCatType) },
       { k: 'al_sub', label: 'Sub-Category', type: 'pick', half: true, none: '— None —', show: restHasCat, opts: () => subOpts(restCatType(), v.al_cat), add: { label: '+ Add Sub-Category', fn: (x, vv, done) => quickCat(restCatType(), v.al_cat || null, x, done) } },
-      { k: 'al_lname', label: 'Loan name', show: () => alOn() && v.al_kind === 'loan', ph: 'e.g. Hand loan', hint: () => 'A new loan is opened for the rest. Left empty: “Loan ' + (paying() ? 'to ' : 'from ') + h(whoName()) + '”.' },
-      { k: 'prj', label: () => (alOn() ? 'Project of the rest (optional)' : 'Project (optional)'), type: 'pick', none: '— None —', show: () => hasPrj() && list('prj').length > 0 && !(alOn() && v.al_kind === 'loan'), opts: prjOpts, add: { label: '+ Add project', fn: (x, vv, done) => projectForm(x, done) },
-        hint: () => (alOn() ? 'For “the rest” only. Each dues line above is saved for its own project.' : '') },
-      { k: 'feeOn', type: 'check', text: 'Add a service fee', show: () => A.feeAllowed(t()) },
-      { k: 'feeType', type: 'seg', half: true, label: 'Fee as', opts: [['amt', 'Amount'], ['pct', 'Percent %']], show: () => v.feeOn && A.feeAllowed(t()) },
-      { k: 'fee', type: 'num', half: true, label: () => (v.feeType === 'pct' ? 'Fee (%)' : 'Fee (' + feeSym() + ')'), show: () => v.feeOn && A.feeAllowed(t()),
-        hint: () => { const f = feeAmt(); if (!f) return v.feeType === 'pct' && num(v.fee) && !feeBase() ? 'Enter the amount first' : ''; const pre = v.feeType === 'pct' ? 'Fee = <b>' + units(f, feeSym()) + '</b>' : ''; if (isTr()) return pre;
-          const r = !bdtOnly() && v.cur !== 'BDT' ? num(v.rate) : 1, a = (isBaki() ? num(v.paid) : num(v.amount)) * r, isIn = ['income', 'receive_payment', 'profit_received', 'capital_withdrawal'].indexOf(t()) >= 0; return (pre ? pre + ' · ' : '') + (isIn ? 'Net received: ' : 'Total out: ') + '<b>' + money(isIn ? a - f * r : a + f * r) + '</b>'; } },
-      { k: 'feeCat', type: 'pick', label: 'Fee category', show: () => v.feeOn && A.feeAllowed(t()), opts: () => catOpts('expense'), add: catAdd('expense') },
+      { k: 'al_lname', label: 'Loan name', show: () => alOn() && v.al_kind === 'loan', ph: 'e.g. Hand loan', hint: () => 'A new loan is opened for this part. Left empty: “Loan ' + (paying() ? 'to ' : 'from ') + h(whoName()) + '”.' },
+    ].concat([].concat.apply([], RL.map(i => [
+      { k: 'ra' + i, type: 'num', half: true, col: 1, grp: 'rest', ph: '0', label: 'Also — amount (' + MAIN.sym.trim() + ')', show: () => restOn(i) },
+      { k: 'rk' + i, type: 'select', half: true, col: 2, grp: 'rest', label: 'goes to', show: () => restOn(i), opts: restOpts, btn: { fa: 'delRest' + i, text: '×', label: 'Remove this purpose' } },
+      { k: 'rc' + i, label: 'Category', type: 'pick', half: true, col: 1, grp: 'rest', show: () => restOn(i) && kindCat(v['rk' + i]), opts: () => catOpts(restCatType()), add: catAdd(restCatType) },
+      { k: 'rs' + i, label: 'Sub-Category', type: 'pick', half: true, col: 2, grp: 'rest', none: '— None —', show: () => restOn(i) && kindCat(v['rk' + i]), opts: () => subOpts(restCatType(), v['rc' + i]), add: { label: '+ Add Sub-Category', fn: (x, vv, done) => quickCat(restCatType(), v['rc' + i] || null, x, done) } },
+      { k: 'rl' + i, label: 'Loan name', grp: 'rest', show: () => restOn(i) && v['rk' + i] === 'loan', ph: 'e.g. Hand loan' }])), [
       { k: 'desc', label: 'Description', ph: 'What was it for?', hint: () => (isSp() && !v.desc ? 'Left empty, the name is used.' : '') },
-      { k: 'ref', label: 'Reference (optional)', half: true }, { k: 'note', label: 'Notes (optional)', half: true }]),
+      { k: 'onMore', type: 'check', text: 'Reference / notes' },
+      { k: 'ref', label: 'Reference', half: true, col: 1, grp: 'more', show: () => !!v.onMore }, { k: 'note', label: 'Notes', half: true, col: 2, grp: 'more', show: () => !!v.onMore }])))),
     onChange: (vv, F, k) => {
       if (k === 'type') {
-        if (t() !== 'expense') v.credit = false; if (bdtOnly()) v.cur = 'BDT'; v.cat = ''; v.sub = '';
+        if (t() !== 'expense') { v.credit = false; v.ek = 'paid'; } if (bdtOnly()) v.cur = 'BDT'; v.cat = ''; v.sub = '';
         v.link = edit && LINKED.indexOf(t()) >= 0 && t() === edit.type ? edit.link : '';            // back on its own type: its own loan / deposit again
         if (isTr() && !v.from && v.acc) v.from = v.acc; else if (!isTr() && !v.acc && v.from) v.acc = v.from;    // the account follows to and from a transfer
         if (isSp() && v.acc && accCur(B, v.acc) !== 'BDT') v.acc = '';
         lastAcc = v.acc;
       }
+      if (k === 'ek') { v.credit = v.ek === 'credit'; k = 'credit'; }
       if (k === 'credit' && v.credit) v.cur = 'BDT';
+      // a tick box taken off empties what was behind it; an entry about a person has the person box open
+      if (k === 'onPerson' && !v.onPerson) F.set('person', ''); if (k === 'onPrj' && !v.onPrj) F.set('prj', '');
+      if (k === 'type' || k === 'credit') onSync(F);
+      for (const i of RL) if (k === 'rs' + i && v['rs' + i]) { const s3 = get('cat', v['rs' + i]); if (s3 && s3.parent !== v['rc' + i]) F.set('rc' + i, s3.parent); }
       if (k === 'acc' && v.acc !== lastAcc) { const c = v.acc ? accCur(B, v.acc) : 'BDT', prev = lastAcc ? accCur(B, lastAcc) : 'BDT'; lastAcc = v.acc; if (!bdtOnly()) { if (c !== 'BDT' && v.cur !== c) { v.cur = c; v.rate = rateOf(B, c) || ''; F.set('rate', v.rate); } else if (c === 'BDT' && prev !== 'BDT' && v.cur !== 'BDT') v.cur = 'BDT'; } }
       if (k === 'cur' && v.cur !== 'BDT' && !num(v.rate)) F.set('rate', rateOf(B, v.cur) || '');
       if ((k === 'from' || k === 'to') && fromCur() !== toCur() && !num(v.rate)) F.set('rate', rateOf(B, fromCur() !== 'BDT' ? fromCur() : toCur()) || '');
@@ -328,12 +392,14 @@ export function openEntry(pre = {}) {
       if (v.feeOn && A.feeAllowed(t()) && v.feeType === 'pct' && !(num(v.fee) > 0 && num(v.fee) < 100)) return 'Enter the fee percent (more than 0, less than 100)';
       const type = t(), fee = feeAmt(), basic = !isTr() && !isSp();
       // a category named “Project…” needs its project. Allocated: that is asked of the rest (each due keeps its own project)
-      const pc = alOn() ? (restHasCat() && alRest() > 0.004 ? [v.al_cat, v.al_sub] : null) : [v.cat, v.sub];
-      if (basic && pc) { const c = get('cat', pc[0]), s = get('cat', pc[1]); if (!noAcct() && list('prj').length && !v.prj && /project/i.test(((c && c.name) || '') + ' ' + ((s && s.name) || ''))) return 'Select which project this is for'; }
+      const pcs = alOn() ? (restHasCat() && restMain() > 0.004 ? [[v.al_cat, v.al_sub]] : []).concat(RL.slice(0, v.rn).filter(i => kindCat(v['rk' + i])).map(i => [v['rc' + i], v['rs' + i]])) : [[v.cat, v.sub]];
+      if (basic) for (const pc of pcs) { const c = get('cat', pc[0]), s = get('cat', pc[1]); if (!noAcct() && list('prj').length && !(prjOn() && v.prj) && /project/i.test(((c && c.name) || '') + ' ' + ((s && s.name) || ''))) { if (!v.onPrj) F.set('onPrj', true); F.refresh(); return 'Select which project this is for'; } }
       // only what this type shows is sent: a box that is hidden for the type (left over from another type) is not saved with it
       const d = { type: isBaki() ? 'credit_purchase' : type, date: v.date, amount: v.amount, cur: bdtOnly() ? 'BDT' : v.cur, rate: v.rate, acc: isTr() || noAcct() ? '' : v.acc, from: v.from, to: v.to,
-        cat: hasCat() ? v.cat : '', sub: hasCat() ? v.sub : '', person: hasPerson() ? v.person : '', prj: hasPrj() ? v.prj : '', inv: shIn() ? v.inv : '', link: LINKED.indexOf(type) >= 0 ? v.link : '', paid: isBaki() ? v.paid : '',
-        name: v.name, bank: v.bank, srate: v.srate, maturity: v.maturity, due: v.due, desc: v.desc, ref: v.ref, note: v.note, fee, feeCat: v.feeCat, reason: v.reason };
+        gk: type === 'gift' ? v.gk : '', cat: hasCat() ? v.cat : '', sub: hasCat() ? v.sub : '', person: personOn() ? v.person : '', prj: prjOn() ? v.prj : '', inv: shIn() ? v.inv : '', link: LINKED.indexOf(type) >= 0 ? v.link : '', paid: isBaki() ? v.paid : '',
+        name: v.name, bank: v.bank, srate: v.srate, maturity: v.maturity, due: v.due, desc: v.desc, ref: v.onMore ? v.ref : '', note: v.onMore ? v.note : '', fee, feeCat: v.feeCat, reason: v.reason };
+      const accs = maOn() ? maList() : null; if (typeof accs === 'string') return accs;
+      const done = n => { F.close(); toast(n > 1 ? 'Saved as ' + n + ' entries ✓' : 'Saved ✓'); ads.afterEntry(() => !!document.querySelector('#layers .layer')); };
       if (alOn()) {                              // one payment, saved as one entry for each part it was allocated to
         const dues = alDues().map((x, i) => ({ x, a: num(v[AD[i]]) })), loans = alLoans().map((l, i) => ({ l, a: num(v[AL[i]]) })), rest = alRest();
         if (dues.some(x => x.a < 0) || loans.some(x => x.a < 0)) return 'An allocated amount cannot be less than 0';
@@ -341,16 +407,24 @@ export function openEntry(pre = {}) {
         if (alDueSum() > alDue() + 0.005) return 'The dues are ' + money(alDue()) + ' in all — put the rest somewhere else';
         const big = loans.find(x => x.a > x.l.left + 0.005); if (big) return big.l.name + ': only ' + money(big.l.left) + ' is left to repay';
         if (rest < -0.005) return 'More is allocated than the amount (' + money(-rest) + ' too much)';
-        const parts = dues.filter(x => x.a > 0).map(x => Object.assign({}, d, { amount: x.a, prj: x.x.k, fee: 0 }))          // each due is paid for its own project
-          .concat(loans.filter(x => x.a > 0).map(x => ({ type: paying() ? 'loan_repay_paid' : 'loan_repay_received', link: x.l.id, amount: x.a, acc: v.acc, date: v.date, desc: v.desc, ref: v.ref, note: v.note, fee: 0 })),
-            [rest > 0.004 ? (v.al_kind === 'loan' ? { type: paying() ? 'loan_given' : 'loan_received', name: String(v.al_lname || '').trim() || 'Loan ' + (paying() ? 'to ' : 'from ') + whoName(), amount: rest, person: v.person, acc: v.acc, date: v.date, ref: v.ref, note: v.note, fee: 0 }
-              : v.al_kind === 'adv' ? (paying() ? Object.assign({}, d, { type: 'advance_payment', amount: rest, cat: v.al_cat, sub: v.al_sub, fee: 0 }) : Object.assign({}, d, { amount: rest, fee: 0 }))
-                : Object.assign({}, d, { type: paying() ? 'expense' : 'income', amount: rest, cat: v.al_cat, sub: v.al_sub, fee: 0 })) : null]).filter(Boolean);
+        // the rest: its first purpose takes what the added lines leave
+        const more = RL.slice(0, v.rn).map(i => ({ kind: v['rk' + i], a: num(v['ra' + i]), cat: v['rc' + i], sub: v['rs' + i], name: v['rl' + i] }));
+        if (more.some(x => !(x.a > 0))) return 'Type the amount on each added line of the rest (or remove the line with ×)';
+        if (restSum() > rest + 0.005) return 'The added lines take ' + money(restSum()) + ' — the rest is only ' + money(Math.max(0, rest));
+        const restPart = (kind, a, cat, sub, name) => (kind === 'loan' ? { type: paying() ? 'loan_given' : 'loan_received', name: String(name || '').trim() || 'Loan ' + (paying() ? 'to ' : 'from ') + whoName(), amount: a, person: v.person, acc: v.acc, date: v.date, ref: d.ref, note: d.note, fee: 0 }
+          : kind === 'adv' ? (paying() ? Object.assign({}, d, { type: 'advance_payment', amount: a, cat, sub, fee: 0 }) : Object.assign({}, d, { amount: a, fee: 0 }))
+            : Object.assign({}, d, { type: paying() ? 'expense' : 'income', amount: a, cat, sub, fee: 0 }));
+        let parts = dues.filter(x => x.a > 0).map(x => Object.assign({}, d, { amount: x.a, prj: x.x.k, fee: 0 }))          // each due is paid for its own project
+          .concat(loans.filter(x => x.a > 0).map(x => ({ type: paying() ? 'loan_repay_paid' : 'loan_repay_received', link: x.l.id, amount: x.a, acc: v.acc, date: v.date, desc: v.desc, ref: d.ref, note: d.note, fee: 0 })),
+            restMain() > 0.004 ? [restPart(v.al_kind, restMain(), v.al_cat, v.al_sub, v.al_lname)] : [], more.map(x => restPart(x.kind, x.a, x.cat, x.sub, x.name)));
         if (!parts.length) return 'Enter amount';
+        if (accs) { const sp = spread(parts, accs); if (sp.error) return sp.error; parts = sp.parts; }       // several accounts: the parts are paid from them in order
         parts[0].fee = fee; parts[0].feeCat = v.feeCat;      // the service fee of the whole payment goes with its first part
         const rs = A.saveParts(parts); if (fail(rs)) return rs.error;
-        F.close(); toast(parts.length > 1 ? 'Saved as ' + parts.length + ' entries ✓' : 'Saved ✓'); ads.afterEntry(() => !!document.querySelector('#layers .layer')); return;
+        done(parts.length); return;
       }
+      // several accounts, nothing allocated: the same entry once for each account, with that account's share
+      if (accs) { const parts = accs.map((x, n) => Object.assign({}, d, { acc: x.acc, amount: x.a, fee: n ? 0 : fee })); const rs = A.saveParts(parts); if (fail(rs)) return rs.error; done(parts.length); return; }
       // a transfer between two currencies that is edited without touching the money keeps exactly what arrived
       if (edit && edit.type === 'transfer' && isTr() && v.from === edit.acc && v.to === edit.to && num(v.rate) === num(edit.rate) && num(v.amount) === (edit.fx && edit.fx.a ? edit.fx.a : Math.abs(num(edit.amt)))) d.recv = edit.recv;
       const r = edit ? A.editEntry(edit.id, d) : A.saveEntry(d);

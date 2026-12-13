@@ -1,7 +1,7 @@
 /* Daily Hishab — one stylesheet. Phone first; a sidebar appears from 1024px.
    Colours come from the variables below. js/theme.js changes the brand ones (--pr … --fab) for the theme chosen in
    Settings → Appearance: --gh is the coloured top (two or three colours, left to right), --fab the round + button. */
-:root{--bg:#F3F5F8;--sf:#fff;--sa:#F7F9FB;--bd:#E3E7EC;--bl:#EDF0F4;--tx:#0F1B2D;--t2:#5B6676;--t3:#9AA4B2;
+:root{--pn:#F1F5F3;--bg:#F3F5F8;--sf:#fff;--sa:#F7F9FB;--bd:#E3E7EC;--bl:#EDF0F4;--tx:#0F1B2D;--t2:#5B6676;--t3:#9AA4B2;
   --pr:#059669;--ph:#047857;--pl:#ECFDF5;--gb:#D1FAE5;--brand:#01452E;--brand2:#0B7A55;--prgb:5,150,105;--gold:#F5B82E;
   --gh:linear-gradient(90deg,var(--brand),var(--brand2));--fab:linear-gradient(140deg,var(--pr),var(--brand));--fabx:#fff;--fabrgb:var(--prgb);
   --ok:#059669;--okd:#047857;--okl:#ECFDF5;--okb:#D1FAE5;--rd:#DC2626;--rl:#FEF2F2;--rb:#FEE2E2;--og:#B45309;--ol:#FFFBEB;--b2:#2563EB;--b2l:#EFF6FF;
@@ -155,7 +155,11 @@ button.k:hover,.card.tap:hover{box-shadow:var(--sh2)}button.k:active,.card.tap:a
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.two .k{box-shadow:none;background:var(--sa)}
 .note{background:var(--ol);border:1px solid #FDE68A;color:#92400E;border-radius:var(--rs);padding:10px 12px;font-size:12.5px;margin-bottom:12px}
 .note.i{background:var(--b2l);border-color:#BFDBFE;color:#1E40AF}.note.g{background:var(--okl);border-color:var(--okb);color:var(--okd)}.note.r{background:var(--rl);border-color:var(--rb);color:#991B1B}
-.chk{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:500;min-height:32px;cursor:pointer;user-select:none}.chk input{width:18px;height:18px;accent-color:var(--pr);margin:0}
+.chk{display:inline-flex;align-items:flex-start;gap:6px;font-size:11.5px;font-weight:600;line-height:15px;padding:5px 0;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent}
+.chk input{appearance:none;-webkit-appearance:none;flex:none;width:15px;height:15px;margin:0;border-radius:50%;border:1.4px solid #B4BECB;background:var(--sf) center/9px 9px no-repeat;cursor:inherit;transition:background-color .14s,border-color .14s,box-shadow .14s}
+.chk input:checked{background-color:var(--pr);border-color:var(--pr);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5.5 12.5 4.2 4.2 8.8-9.4'/%3E%3C/svg%3E")}
+.chk input:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(var(--prgb),.28)}
+.chk span{min-width:0}
 table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;color:var(--t2);font-weight:600;font-size:11.5px;padding:7px 8px;border-bottom:1px solid var(--bd);white-space:nowrap}td{padding:8px;border-bottom:1px solid var(--bl);vertical-align:top}.tw{overflow-x:auto}
 
 /* dashboard: the coloured top, the account card with "Tap for balance", the icon shortcuts */
@@ -203,6 +207,10 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;co
 .qtab:last-child.on::after{right:100%;background:radial-gradient(circle at 0 0,transparent 15.5px,var(--sf) 16px)}
 .qs .qa{margin:0;align-items:start}
 .qs[data-t=pages] .qa{border-top-left-radius:0}.qs[data-t=entry] .qa{border-top-right-radius:0}
+.qs .qp{margin:0}.qs[data-t=l] .qp{border-top-left-radius:0}.qs[data-t=r] .qp{border-top-right-radius:0}
+.qs.pt .qtab{padding:0 13px;gap:6px}.qs.pt .qtab small{font-size:11px;font-weight:600;color:var(--t3)}.qs.pt .qtab.on small{color:var(--pr)}
+.qs.pt .qtab:not(:first-child):not(:last-child).on::after{left:100%;background:radial-gradient(circle at 100% 0,transparent 15.5px,var(--sf) 16px)}
+.qs.pt .qtab:not(:first-child):not(:last-child).on::before{content:"";position:absolute;bottom:0;right:100%;width:16px;height:16px;pointer-events:none;background:radial-gradient(circle at 0 0,transparent 15.5px,var(--sf) 16px)}
 .qs .q span:last-child{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.25;text-align:center}
 .qs .q.x{animation:qin .22s ease-out both}
 @keyframes qin{from{opacity:0;transform:translateY(-6px)}}
@@ -266,7 +274,19 @@ table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;co
 .cl .it.add{color:var(--pr);font-weight:700;border-bottom:0}.cl .it.none{color:var(--t2)}
 
 /* forms */
-.fg{display:grid;grid-template-columns:1fr 1fr;gap:12px 10px}.f{grid-column:1/-1;min-width:0}.f.h{grid-column:auto}
+.fg{display:grid;grid-template-columns:1fr 1fr;gap:12px 10px}.f{grid-column:1/-1;min-width:0}.f.h{grid-column:auto}.f.c1{grid-column:1}.f.c2{grid-column:2}
+.fr{display:flex;gap:8px;align-items:center}.fr>.in,.fr>.pk{flex:1;min-width:0}.fb{flex:none;width:42px;height:42px;border-radius:var(--rs);border:1px solid var(--bd);background:var(--pl);color:var(--ph);font-size:22px;font-weight:600;line-height:1;padding:0}.fb.x{background:var(--sf);color:var(--t2);font-size:19px;font-weight:500}.fb:active{transform:scale(.94)}
+.chk.off{cursor:default}.chk.off input:checked{background-color:#7DBFA6;border-color:#7DBFA6}
+/* in a form a tick box is a pill the size of a thumb: it turns green when on, and what it opens sits in a tinted panel under it */
+.fg .chk{display:inline-flex;margin:0;min-height:29px;padding:6px 11px 6px 7px;border:1px solid var(--bd);border-radius:15px;background:var(--sf);font-size:11.5px;color:var(--tx);transition:background-color .14s,border-color .14s,color .14s}
+.fg .chk:has(input:checked){background:var(--pl);border-color:#9FDCC4;color:var(--ph)}
+.fg .chk:active{transform:scale(.985)}
+.fg .f.h .chk{white-space:nowrap}.fg .f.c2:has(>.chk){justify-self:end}
+@media(max-width:300px){.fg .f.h .chk{white-space:normal;padding-right:9px}}
+.fp{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:12px 10px;padding:12px;margin-top:-4px;background:var(--pn);border-radius:14px}.fp:not(:has(>.f:not([hidden]))){display:none}
+.f.big .in{height:56px;font-size:24px;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums;border-width:1.5px;border-radius:13px;padding:0 14px}.f.big .in::placeholder{color:#C3CAD4;font-weight:600}
+select.in:not([multiple]){appearance:none;-webkit-appearance:none;padding-right:34px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%235B6676' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-position:right 11px center;background-repeat:no-repeat;text-overflow:ellipsis}
+@media(prefers-reduced-motion:reduce){.chk input,.fg .chk{transition:none}}
 .f>label,.fl{display:block;font-size:12px;font-weight:600;color:var(--t2);margin-bottom:5px}
 .in,select.in,textarea.in{width:100%;height:42px;border:1px solid var(--bd);border-radius:var(--rs);background:var(--sf);padding:0 12px;font-size:14px;outline:none;min-width:0;color:var(--tx);transition:border-color .12s,box-shadow .12s}
 textarea.in{height:auto;min-height:64px;padding:9px 12px;resize:vertical}
@@ -276,8 +296,8 @@ button.in.sel span{overflow:hidden;text-overflow:ellipsis}
 button.in.sel.ph{color:var(--t3)}
 @supports(-webkit-touch-callout:none){.in,.srch input{font-size:16px}}
 .hint{font-size:11.5px;color:var(--t2);margin-top:4px}.hint.e{color:var(--rd)}
-.seg{display:flex;gap:6px;flex-wrap:wrap}.seg button{height:36px;padding:0 13px;border-radius:18px;border:1px solid var(--bd);background:var(--sf);font-size:12.5px;font-weight:600;color:var(--t2)}.seg button.on{background:var(--pl);border-color:var(--pr);color:var(--ph)}
-.pk{position:relative}.pk .in{padding-right:44px}.pk .dd{position:absolute;right:0;top:0;width:42px;height:42px;border:0;background:none;color:var(--t2);font-size:11px}
+.seg{display:flex;gap:6px;flex-wrap:wrap}.seg button{height:38px;padding:0 14px;border-radius:19px;border:1px solid var(--bd);background:var(--sf);font-size:12.5px;font-weight:600;color:var(--t2)}.seg button.on{background:var(--pl);border-color:var(--pr);color:var(--ph)}
+.pk{position:relative}.pk .in{padding-right:40px;text-overflow:ellipsis}.pk .dd{position:absolute;right:0;top:0;width:40px;height:42px;border:0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%235B6676' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center no-repeat}
 .pk .ls{position:absolute;left:0;right:0;top:46px;z-index:5;background:var(--sf);border:1px solid var(--bd);border-radius:12px;box-shadow:0 10px 26px rgba(0,0,0,.16);max-height:230px;overflow-y:auto}
 .pk .it{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px;font-size:13.5px;border-bottom:1px solid var(--bl)}.pk .it:hover,.pk .it.on{background:var(--pl)}.pk .it small{color:var(--t2)}.pk .it.add{color:var(--pr);font-weight:700}
 .ferr{color:var(--rd);font-size:13px;padding:0 14px 8px;flex:none}

@@ -2,7 +2,7 @@
 // natural person (IT-11GA2023: its serial numbers, Schedules 1–5, IT-10BB2023 and IT-10B2023), so the taxpayer can
 // copy the figures line by line. The online e-Return asks for the same items in the same order.
 // Everything here is an estimate made from the entries in the book. No DOM in this file.
-import { derive, balances, taxNet, expenseRows, EXPENSE_TYPES, rateOf } from './ledger.js';
+import { derive, balances, taxNet, expenseRows, EXPENSE_TYPES, rateOf, giftKind } from './ledger.js';
 import { fyRange, calcTax } from './tax.js';
 import { num, r2, money, niceDate } from './util.js';
 
@@ -36,7 +36,7 @@ export function taxCalc(B, D, T, y) {
   rows.forEach(x => { if (x.on) { gross += Math.max(0, x.net); tInc += x.inc; tCost += x.cost; tChg += x.chg; } });
   const wd = Math.min(N.wd, gross); gross = Math.max(0, gross - wd);
   let dps = 0, don = 0;
-  D.live.forEach(t => { if (t.date < R.from || t.date > R.to) return; if (t.type === 'new_deposit') dps += Math.abs(num(t.amt)); if (EXPENSE_TYPES.indexOf(t.type) >= 0 && /donation|zakat|charity/i.test(catName(t.cat) + ' ' + catName(t.sub))) don += Math.abs(D.bdt(t)); });
+  D.live.forEach(t => { if (t.date < R.from || t.date > R.to) return; if (t.type === 'new_deposit') dps += Math.abs(num(t.amt)); if (EXPENSE_TYPES.indexOf(t.type) >= 0 && (t.type === 'gift' ? t.gk === 'zakat' || t.gk === 'donation' : /donation|zakat|charity/i.test(catName(t.cat) + ' ' + catName(t.sub)))) don += Math.abs(D.bdt(t)); });
   const dpsE = Math.min(dps, 120000), manual = num((T.manualInv || {})[y]), elig = dpsE + don + manual, res = calcTax(gross, y, T, elig);
   return { R, rows, gross, tInc, tCost, tChg, wd, dps, dpsE, don, manual, elig, res };
 }
@@ -68,7 +68,7 @@ export function taxReport(B, D, T, y, who, todayStr) {
   if (C.wd > 0) { const biz = heads.find(h => h.key === 'biz'), to = biz.amount >= C.wd ? biz : heads.slice().sort((a, b) => b.amount - a.amount)[0]; to.wd = r2(C.wd); to.amount = r2(to.amount - C.wd); }
   const exempt = C.rows.filter(x => !x.on), exemptTot = r2(exempt.reduce((s, x) => s + Math.max(0, x.net), 0));
   const cat = id => (id && B.cat[id] && !B.cat[id].d && B.cat[id].name) || '', byCat = {};
-  expenseRows(B, D, R.from, R.to, {}).forEach(x => { if (x.loss) return;       /* a loss on a deposit or an investment is not a living expense */ const k = (cat(x.t.cat) || 'No category') + (cat(x.t.sub) ? ' › ' + cat(x.t.sub) : ''); byCat[k] = r2((byCat[k] || 0) + x.amount); });
+  expenseRows(B, D, R.from, R.to, {}).forEach(x => { if (x.loss) return;       /* a loss on a deposit or an investment is not a living expense */ const gift = x.t.type === 'gift' ? 'Gift & Donation › ' + giftKind(x.t) : '', k = gift ? gift + (cat(x.t.cat) ? ' · ' + cat(x.t.cat) : '') : (cat(x.t.cat) || 'No category') + (cat(x.t.sub) ? ' › ' + cat(x.t.sub) : ''); byCat[k] = r2((byCat[k] || 0) + x.amount); });
   const life = LIFE.map((name, i) => ({ line: i, name, items: [], amount: 0 }));
   Object.keys(byCat).sort((a, b) => byCat[b] - byCat[a]).forEach(k => { const L = life[lifeLine(k)]; L.items.push({ name: k, amount: byCat[k] }); L.amount = r2(L.amount + byCat[k]); });
   const lifeTot = r2(life.reduce((s, L) => s + L.amount, 0)), now = asOf(B, at), prev = asOf(B, y + '-06-30');
@@ -110,7 +110,7 @@ export function taxReportHtml(r) {
     '<div class="tip b">A source is under the wrong head? Change it in the list above this report in the app, then make the report again. A project that made a loss is counted as ৳0.</div>');
 
   x += sec(3, 'Investment for tax rebate', 'Schedule 5 — investment tax credit', tbl(row(2, 'Contribution to deposit pension scheme (DPS)', m(C.dpsE), C.dps > C.dpsE ? 'You deposited ' + m(C.dps) + '; the allowable limit used is ' + m(C.dpsE) : 'New DPS deposits made in the income year') +
-      row(9, 'Zakat fund / donations', m(C.don), 'Expenses in a category named donation, zakat or charity — keep only those the rules allow') + row(10, 'Others (life insurance, savings certificates, shares, provident fund …)', m(C.manual), 'The figure you typed under “Investment rebate” on the Income Tax page') +
+      row(9, 'Zakat fund / donations', m(C.don), 'Gift & Donation entries of the kind Zakat or Donation, and expenses in a category named donation, zakat or charity — keep only those the rules allow') + row(10, 'Others (life insurance, savings certificates, shares, provident fund …)', m(C.manual), 'The figure you typed under “Investment rebate” on the Income Tax page') +
       row(11, 'Total investment', m(C.elig), '', 't') + row(12, 'Amount of tax rebate', m(res.rebate), 'The lowest of 3% of total income, 15% of the investment and ৳10,00,000' + (res.rebate < res.rebateCap ? ' — limited to the gross tax' : ''))));
 
   x += sec(4, 'Tax computation', 'Return form — serials 12 to 19', '<table><thead><tr><th>Slab</th><th class="r">Income</th><th class="r">Rate</th><th class="r">Tax</th></tr></thead><tbody><tr><td>Tax-free</td><td class="r">' + m(Math.min(C.gross, res.threshold)) + '</td><td class="r">0%</td><td class="r">৳0</td></tr>' + res.slabs.map(s => '<tr><td>' + esc(s.label) + '</td><td class="r">' + m(s.amount) + '</td><td class="r">' + s.rate + '</td><td class="r">' + m(s.tax) + '</td></tr>').join('') + '</tbody></table>' +

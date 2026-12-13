@@ -41,6 +41,7 @@ const IC = {
   bill: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.3a6.5 6.5 0 0 1 3 5.7"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
+  gift: '<path d="M4 11.5h16V20a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M3 7.5h18v4H3z"/><path d="M12 7.5V21"/><path d="M12 7.5C10.5 4 6.6 3.3 6.6 5.6c0 1.7 2.6 1.9 5.4 1.9zm0 0c1.5-3.5 5.4-4.2 5.4-1.9 0 1.7-2.6 1.9-5.4 1.9z"/>',
   trend: '<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
   folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   chart: '<path d="M3 20h18"/><path d="M6 20v-8M12 20V5M18 20v-5"/>',
@@ -210,12 +211,19 @@ export function form(cfg) {
       case 'area': return '<textarea class="in" data-k="' + k + '" rows="2"' + ph + '></textarea>';
       case 'check': return '<label class="chk"><input type="checkbox" data-k="' + k + '"> <span>' + h(f.text || '') + '</span></label>';
       case 'seg': return '<div class="seg" data-seg="' + k + '"></div>';
-      case 'pick': return '<div class="pk" data-pk="' + k + '"><input class="in" autocomplete="off"' + (f.ph ? ph : ' placeholder="Search or tap ▼"') + '><button type="button" class="dd" tabindex="-1" aria-label="Show the list">▼</button><div class="ls" hidden></div></div>';
+      case 'pick': return '<div class="pk" data-pk="' + k + '"><input class="in" autocomplete="off"' + (f.ph ? ph : ' placeholder="Choose"') + '><button type="button" class="dd" tabindex="-1" aria-label="Show the list"></button><div class="ls" hidden></div></div>';
       case 'html': return '<div data-html="' + k + '"></div>';
       default: return '<input class="in" data-k="' + k + '" type="' + (f.type === 'password' ? 'password' : 'text') + '"' + (f.mode ? ' inputmode="' + f.mode + '"' : '') + (f.max ? ' maxlength="' + f.max + '"' : '') + ' autocomplete="off"' + ph + '>';
     }
   };
-  const body = '<div class="fg">' + fields.map(f => '<div class="f' + (f.half ? ' h' : '') + '" data-f="' + h(f.k) + '">' + (f.type === 'check' || f.type === 'html' || !f.label ? '' : '<label></label>') + ctl(f) + '<div class="hint" hidden></div></div>').join('') + '</div>';
+  // f.half: true, or a function of the values · f.cls: a class for the field's box ('big' = the amount)
+  // f.col (1 | 2): a half-width field kept in the left or the right column · f.dis(v): a tick box that cannot be changed now
+  // f.btn { fa, text: '+' | '×', label, show(v) }: a small button at the right of the control (it calls cfg.acts[fa]) — "+" adds a line, "×" removes one
+  const ctlB = f => (f.btn ? '<div class="fr">' + ctl(f) + '<button type="button" class="fb' + (f.btn.text === '×' ? ' x' : '') + '" data-fa="' + h(f.btn.fa) + '" aria-label="' + h(f.btn.label) + '" title="' + h(f.btn.label) + '">' + h(f.btn.text) + '</button></div>' : ctl(f));
+  // f.grp: fields that follow each other with the same grp sit together in one tinted panel (what a tick box, or a "+", opened);
+  // the panel is not shown while none of its fields is
+  const one = f => '<div class="f' + (f.half === true ? ' h' : '') + (f.col ? ' c' + f.col : '') + (f.cls ? ' ' + f.cls : '') + '" data-f="' + h(f.k) + '">' + (f.type === 'check' || f.type === 'html' || !f.label ? '' : '<label></label>') + ctlB(f) + '<div class="hint" hidden></div></div>';
+  const body = '<div class="fg">' + fields.map((f, i) => (f.grp && (!i || fields[i - 1].grp !== f.grp) ? '<div class="fp">' : '') + one(f) + (f.grp && (i === fields.length - 1 || fields[i + 1].grp !== f.grp) ? '</div>' : '')).join('') + '</div>';
   const L = sheet(cfg.title, body, { foot: '<button class="btn" data-a="close">Cancel</button><button class="btn p" data-go>' + h(cfg.submit || 'Save') + '</button>', onClose: cfg.onClose });
   const root = L.el, errEl = $('.ferr', root), wrap = k => $('[data-f="' + k + '"]', root), sig = {};
   const F = { v, L, close: () => L.close(), error: m => { errEl.textContent = m || ''; errEl.hidden = !m; }, set: (k, x) => { v[k] = x; put(k); refresh(k); }, refresh: () => refresh() };
@@ -233,6 +241,9 @@ export function form(cfg) {
       const w = wrap(f.k), show = !f.show || f.show(v); w.hidden = !show; if (!show) return;
       const lab = $('label:not(.chk)', w); if (lab) lab.textContent = val(f.label, v) + (val(f.req, v) ? ' *' : '');
       if (f.type === 'check' && typeof f.text === 'function') $('.chk span', w).textContent = f.text(v);
+      if (f.type === 'check' && f.dis) { const off = !!f.dis(v); $('input', w).disabled = off; $('.chk', w).classList.toggle('off', off); }
+      if (f.btn) $('.fb', w).hidden = !!(f.btn.show && !f.btn.show(v));
+      if (typeof f.half === 'function') w.classList.toggle('h', !!f.half(v));
       const hint = $('.hint', w), ht = f.hint ? f.hint(v) : ''; hint.hidden = !ht; if (ht) hint.innerHTML = ht;
       if (f.type === 'select') { const o = val(f.opts, v), s = JSON.stringify(o) + '|' + v[f.k]; if (sig[f.k] !== s) { sig[f.k] = s; const el = $('select', w); el.innerHTML = optHtml(o, v[f.k]); if (el.value !== String(v[f.k] == null ? '' : v[f.k])) v[f.k] = el.value; } }
       else if (f.type === 'seg') { const o = val(f.opts, v); $('.seg', w).innerHTML = o.map(x => '<button type="button" data-v="' + h(x[0]) + '" class="' + (String(x[0]) === String(v[f.k]) ? 'on' : '') + '">' + h(x[1]) + '</button>').join(''); }
