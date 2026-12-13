@@ -110,8 +110,7 @@ def until(pg, cond, ms=8000):
     while not cond() and time.time() - t < ms / 1000: pg.wait_for_timeout(100)
 def sync(pg): pg.click('#sync'); pg.wait_for_timeout(250); wait_synced(pg)
 def add_expense(pg, amount, desc, mobile=True):
-    if mobile: pg.click('#tabs .plus'); pg.click('.menu .btn:has-text("Expense")')
-    else: pg.click('#top [data-a=addEntry]')
+    pg.click('#tabs .plus' if mobile else '#top .hadd'); pg.click('.addm [data-g=expense]')      # build 24: + opens the ten choices
     pg.fill('.layer:last-child [data-k=amount]', str(amount)); pg.click('.layer:last-child [data-pk=acc] .dd'); pg.click('.layer:last-child [data-pk=acc] .it:has-text("Cash")')
     pg.click('.layer:last-child [data-pk=cat] .dd'); pg.click('.layer:last-child [data-pk=cat] .it:has-text("Food")'); pg.fill('.layer:last-child [data-k=desc]', desc); pg.click('.layer:last-child [data-go]'); pg.wait_for_timeout(150)
 def more(pg, name): pg.click('#tabs [data-a=more]'); pg.locator('.menu .btn', has_text=re.compile(r'(^|\s)' + name + '$')).click(); pg.wait_for_timeout(120)

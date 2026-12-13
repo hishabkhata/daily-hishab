@@ -43,12 +43,19 @@ def run(p, width, height, mobile):
     def fill(key, val): opened(key); pg.fill('.layer:last-child [data-k=%s]' % key, str(val))
     def on_credit(): pg.click('.layer:last-child [data-seg=ek] [data-v=credit]'); pg.wait_for_timeout(60)
     def save(): pg.click('.layer:last-child [data-go]'); pg.wait_for_timeout(150)
-    def open_add(kind):
-        if compact: pg.click('#tabs .plus'); pg.click('.menu .btn:has-text("%s")' % kind)
-        else:
-            pg.click('#top [data-a=addEntry]')
-            if kind != 'Expense': pg.select_option('.layer:last-child [data-k=type]', {'Income':'income','Transfer':'transfer'}[kind])
-        pg.wait_for_timeout(100)
+    # build 24: the + (phone: the round +; PC: "Add Entry" at the top) opens the ten choices; the Type box of the form opens them too,
+    # and a choice with several types shows them as pills under it
+    PLUS = '#tabs .plus' if compact else '#top .hadd'
+    KIND = {'income':'income','expense':'expense','gift':'gift','transfer':'transfer','loan_given':'loan','loan_received':'loan','loan_repay_received':'loan','loan_repay_paid':'loan',
+            'pay_bill':'bill','make_payment':'bill','receive_payment':'bill','advance_payment':'bill','add_payable':'bill','add_receivable':'bill','new_investment':'inv','profit_received':'inv','capital_withdrawal':'inv',
+            'new_deposit':'dep','new_fdr':'dep','deposit_withdrawal':'dep','fdr_interest':'dep','adjustment':'adj','opening_balance':'adj'}
+    def open_add(kind): pg.click(PLUS); pg.click('.addm [data-g=%s]' % kind.lower()); pg.wait_for_timeout(100)
+    def typ(v):
+        pg.click('.layer:last-child [data-fa=pickKind]'); pg.click('.addm [data-g=%s]' % KIND[v]); pg.wait_for_timeout(60)
+        pill = pg.locator('.layer:last-child [data-seg=type] [data-v=%s]' % v)
+        if pill.count() and pill.is_visible(): pill.click()
+        pg.wait_for_timeout(80)
+    typ_now = lambda: pg.get_attribute('.layer:last-child [data-fa=pickKind]', 'data-type')
     def reveal():                              # the Dashboard hides balances until "Tap for balance"
         if pg.locator('#main .bal[data-on="0"]').count(): pg.click('#main .bal')
     def kpi(label): reveal(); return num(pg.inner_text('.k:has(.l:text-is("%s")) .v' % label))
@@ -139,15 +146,50 @@ def run(p, width, height, mobile):
     got = []
     for i in range(n_all):
         if want[i] is None: got.append(None); continue
-        pg.locator('.qs .q').nth(i).click(); pg.wait_for_timeout(50); got.append(pg.input_value('.layer:last-child [data-k=type]') if pg.locator('.layer:last-child [data-k=type]').count() else '?')
+        pg.locator('.qs .q').nth(i).click(); pg.wait_for_timeout(50); got.append(typ_now() if pg.locator('.layer:last-child [data-fa=pickKind]').count() else '?')
         if i == 6: got[-1] = got[-1] if 'on' in (pg.get_attribute('.layer:last-child [data-seg=ek] [data-v=credit]', 'class') or '') else 'not on credit'
         pg.click('.layer:last-child .xbtn')
     ok(got == want, tag + ': every Quick Entry tile opens the entry form on its own type ("Buy on Credit" = an expense with the বাকি box ticked)')
     pg.reload(); pg.wait_for_selector('#app:not([hidden])'); ok(pg.get_attribute('#qt-entry', 'aria-selected') == 'true' and len(tiles()) == 8, tag + ': the open tab is remembered after reopening')
     pg.click('#qt-pages'); ok(pg.get_attribute('#qt-pages', 'aria-selected') == 'true' and tiles()[0] == 'Accounts', tag + ': and back to Quick Pages')
+    # --- build 24 · the + button: ten choices, in a decorated sheet; the Type box of the form opens the same sheet
+    TEN = ['Income', 'Expense', 'Gift & Donation', 'Transfer', 'Loans & Repayment', 'Bill & Payments', 'Investment & Returns', 'Deposits & FDR', 'Adjustment', 'Shopping List']
+    names = lambda: [t.strip() for t in pg.locator('.layer.addm [data-g] b').all_inner_texts()]
+    pg.click(PLUS); pg.wait_for_selector('.layer.addm [data-g]'); pg.wait_for_timeout(400)
+    ok(names() == TEN and pg.inner_text('.layer.addm h2') == 'Add Entry', tag + ': + opens “Add Entry” with the ten choices, in order: ' + ' · '.join(TEN))
+    ok('negative balance' in pg.inner_text('.layer.addm [data-g=adj]').lower() and all(len(pg.inner_text('.layer.addm [data-g=%s] small' % g).strip()) > 3 for g in ['income', 'loan', 'shop']), tag + ': each choice has its icon, its name and a line about it (Adjustment: a negative balance is accepted)')
+    fits = pg.evaluate("(() => { const b = document.querySelector('.layer.addm .sh-b'), s = document.querySelector('.layer.addm .sheet').getBoundingClientRect(); return b.scrollHeight <= b.clientHeight + 1 && b.scrollWidth <= b.clientWidth + 1 && s.top >= 0 && s.bottom <= innerHeight + 1 && [...document.querySelectorAll('.layer.addm [data-g]')].every(x => { const r = x.getBoundingClientRect(); return r.width >= 120 && r.height >= 44 && r.left >= s.left && r.right <= s.right + 1; }); })()")
+    ok(fits, tag + ': all ten are seen at once — nothing to scroll, nothing cut off, each one big enough for a thumb'); shot('05e-plus-choices')
+    pg.click('.layer.addm .xbtn'); ok(pg.locator('#layers .layer').count() == 0, tag + ': ✕ closes it; nothing is opened')
+    first = {'income': 'income', 'expense': 'expense', 'gift': 'gift', 'transfer': 'transfer', 'loan': 'loan_given', 'bill': 'pay_bill', 'inv': 'new_investment', 'dep': 'new_deposit', 'adj': 'adjustment'}
+    pills = {'loan': ['loan_given', 'loan_received', 'loan_repay_received', 'loan_repay_paid'], 'bill': ['pay_bill', 'make_payment', 'receive_payment', 'advance_payment', 'add_payable', 'add_receivable'],
+             'inv': ['new_investment', 'profit_received', 'capital_withdrawal'], 'dep': ['new_deposit', 'new_fdr', 'deposit_withdrawal', 'fdr_interest'], 'adj': ['adjustment', 'opening_balance']}
+    got, gp = {}, {}
+    for g in first:
+        pg.click(PLUS); pg.click('.addm [data-g=%s]' % g); pg.wait_for_timeout(80); got[g] = typ_now()
+        seg = pg.locator('.layer:last-child [data-seg=type]'); gp[g] = [b.get_attribute('data-v') for b in seg.locator('button').all()] if seg.is_visible() else []
+        if g == 'bill': noscroll('the form with six type pills'); shot('05f-form-bill')
+        pg.click('.layer:last-child .xbtn')
+    ok(got == first, tag + ': each choice opens the entry form on its own type (Loans → Loan Given, Bill & Payments → Pay Bill, Deposits → New Deposit …)')
+    ok(all(gp[g] == pills.get(g, []) for g in first), tag + ': a choice with several types shows them as pills under the Type box (4 loans, 6 payments, 3 investment, 4 deposit, 2 adjustment); Income, Expense, Gift, Transfer have none')
+    ok(set(sum(pills.values(), [])) | {'income', 'expense', 'gift', 'transfer'} == set(KIND), tag + ': every one of the 23 entry types is reached from the ten choices')
+    pg.click(PLUS); pg.click('.addm [data-g=shop]'); pg.wait_for_timeout(200)
+    ok(pg.text_content('#title') == 'Shopping List' and pg.locator('#layers .layer').count() == 0 and pg.evaluate("document.activeElement && document.activeElement.id") == 'shopNew', tag + ': “Shopping List” opens the Shopping page, ready to type an item')
+    nav('dashboard')
+    # the Type box of the form: no native list any more — a button with the choice, and the same sheet
+    open_add('Expense'); L0 = '.layer:last-child '
+    ok(pg.locator(L0 + 'select[data-k=type]').count() == 0 and pg.inner_text(L0 + '[data-fa=pickKind]').strip() == 'Expense' and not pg.locator(L0 + '[data-seg=type]').is_visible(), tag + ': in the form, Type is a button showing the choice (Expense) — the plain list of the phone is gone')
+    pg.click(L0 + '[data-fa=pickKind]'); pg.wait_for_selector('.layer.addm [data-g]')
+    ok(names() == TEN and pg.get_attribute('.layer.addm [data-g=expense]', 'aria-current') == 'true' and pg.locator('.layer.addm [aria-current]').count() == 1, tag + ': tapping it opens the same ten choices, the present one marked'); shot('05g-type-choices')
+    pg.click('.addm [data-g=loan]'); pg.wait_for_timeout(80)
+    ok(typ_now() == 'loan_given' and pg.inner_text(L0 + '[data-fa=pickKind]').strip() == 'Loans & Repayment' and pg.is_visible(L0 + '[data-f=name]') and 'on' in pg.get_attribute(L0 + '[data-seg=type] [data-v=loan_given]', 'class'), tag + ': choosing Loans & Repayment turns the form into a Loan Given (its boxes appear)')
+    pg.click(L0 + '[data-seg=type] [data-v=loan_repay_paid]'); pg.wait_for_timeout(80)
+    ok(typ_now() == 'loan_repay_paid' and pg.is_visible(L0 + '[data-f=link]') and not pg.is_visible(L0 + '[data-f=name]'), tag + ': a pill changes the type inside the choice (Repayment Paid asks for the loan)')
+    pg.click(L0 + '[data-fa=pickKind]'); pg.click('.addm [data-g=loan]'); pg.wait_for_timeout(80); ok(typ_now() == 'loan_repay_paid', tag + ': choosing the same choice again changes nothing')
+    pg.click(L0 + '[data-fa=pickKind]'); pg.click('.addm [data-g=shop]'); pg.wait_for_timeout(200)
+    ok(pg.text_content('#title') == 'Shopping List' and pg.locator('#layers .layer').count() == 0, tag + ': from a new entry, Shopping List closes the form and opens the Shopping page'); nav('dashboard')
     if compact:
-        pg.click('#tabs .plus'); mtxt = pg.inner_text('.menu'); pg.click('.layer:last-child .xbtn')
-        ok('Payment received' in mtxt and 'Payment made' in mtxt and 'Payment, due or loan' not in mtxt, tag + ': the + menu keeps payments and loans apart')
+        ok(not pg.is_visible('#top .hadd'), tag + ': on a phone the round + is the only Add button')
         pg.click('#tabs [data-a=more]'); ok(pg.locator('.menu .btn').count() == 11, tag + ': "More" in the bottom menu still lists the pages'); pg.click('.layer:last-child .xbtn')
 
     # --- profile picture and colour
@@ -422,7 +464,6 @@ def run(p, width, height, mobile):
     ok('Project net profit' in txt and 'not for a project' in txt, tag + ': the Profit & Loss report shows project net profit on its own line'); noscroll('P&L report'); pg.click('.layer:last-child .xbtn')
 
     # --- payments are expenses too (Pay Bill, Make Payment, Advance Payment) — but a বাকি paid later is not counted twice
-    typ = lambda v: (pg.select_option('.layer:last-child [data-k=type]', v), pg.wait_for_timeout(80))
     nav('expense'); pg.click('.chip[data-p=all]'); e0 = kpi('Total expense'); pg.uncheck('[data-c=expOnCredit]'); pg.wait_for_timeout(80); p0 = kpi('Paid expense'); pg.check('[data-c=expOnCredit]'); pg.wait_for_timeout(80)
     open_add('Expense'); typ('pay_bill'); fill('amount', '1500'); pick('acc', 'Cash'); pick('cat', 'Utilities'); fill('desc', 'Electricity bill'); save()
     nav('expense'); txt = pg.inner_text('#main'); ok(abs(kpi('Total expense') - (e0 + 1500)) < 0.01 and 'Electricity bill' in txt and 'Payments & bills' in txt, tag + ': Pay Bill ৳1,500 (electricity) is counted and listed in Expense'); shot('21-expense-payments')
@@ -578,22 +619,22 @@ def run(p, width, height, mobile):
     tid = J("return A.addTransfer({ date: U.today(), from: acc('Cash'), to: acc('bKash'), amount: 700, fee: 5, desc: 'Editable transfer' }).id")
     c0 = J("return [D().acc[acc('Cash')], D().acc[acc('bKash')]]")
     open_tx('Editable transfer'); ok(pg.is_visible('.layer:last-child [data-a=editEntry]'), tag + ': a transfer has an Edit button'); edit()
-    ok(pg.inner_text('.layer:last-child h2') == 'Edit Entry' and val('type') == 'transfer' and pkv('from') == 'Cash' and pkv('to') == 'bKash' and val('amount') == '700' and val('fee') == '5', tag + ': the form opens with the transfer as it is (from, to, amount, fee)'); shot('24-edit-transfer')
+    ok(pg.inner_text('.layer:last-child h2') == 'Edit Entry' and typ_now() == 'transfer' and pkv('from') == 'Cash' and pkv('to') == 'bKash' and val('amount') == '700' and val('fee') == '5', tag + ': the form opens with the transfer as it is (from, to, amount, fee)'); shot('24-edit-transfer')
     fill('amount', '900'); done('wrong amount'); c1 = J("return [D().acc[acc('Cash')], D().acc[acc('bKash')]]")
     ok(abs(c1[0] - (c0[0] - 200)) < 0.01 and abs(c1[1] - (c0[1] + 200)) < 0.01 and 'Edit history' in pg.inner_text('.layer:last-child .sh-b'), tag + ': the edit is saved: both accounts follow, the history is kept')
-    edit(); typ('expense'); ok('Was: Transfer' in pg.inner_text('.layer:last-child [data-f=type]') and pkv('acc') == 'Cash', tag + ': the type can be changed — to Expense, and the account follows'); shot('25-edit-type')
+    edit(); typ('expense'); ok('Was: Transfer' in pg.inner_text('.layer:last-child [data-f=kind]') and pkv('acc') == 'Cash', tag + ': the type can be changed — to Expense, and the account follows'); shot('25-edit-type')
     pick('cat', 'Food'); done('it was an expense'); c2 = J("return [D().acc[acc('Cash')], D().acc[acc('bKash')], S.S.B.tx['%s'].type, S.S.B.tx['%s'].id]" % (tid, tid))
     ok(abs(c2[0] - c1[0]) < 0.01 and abs(c2[1] - (c0[1] - 700)) < 0.01 and c2[2] == 'expense' and 'Transfer' in pg.inner_text('.layer:last-child .sh-b'), tag + ': saved as an expense — the same entry, bKash no longer gets the money, the old type is in its history')
     pg.click('.layer:last-child .xbtn')
     open_tx('Loan Received: Hand loan'); edit()
-    ok(val('type') == 'loan_received' and val('name') == 'Hand loan' and val('amount') == '5000' and pkv('person') == 'Lender Ali' and val('desc') == '', tag + ': a loan entry opens for editing with its name, amount and person')
+    ok(typ_now() == 'loan_received' and val('name') == 'Hand loan' and val('amount') == '5000' and pkv('person') == 'Lender Ali' and val('desc') == '', tag + ': a loan entry opens for editing with its name, amount and person')
     fill('name', 'Hand loan (Ali)'); fill('amount', '5500'); done('more was lent'); pg.click('.layer:last-child .xbtn')
     ok(J("const l = S.get('loan', '%s'); return [l.name, l.amount, D().loan[l.id].paid, S.list('tx').find(t => t.link === l.id && t.type === 'loan_received').desc]" % ids['loan']) == ['Hand loan (Ali)', 5500, 1000, 'Loan Received: Hand loan (Ali)'], tag + ': the loan and its entry are changed together (৳5,500, ৳1,000 repaid)')
-    open_tx('Loan Repayment: Hand loan'); edit(); ok(val('type') == 'loan_repay_paid' and val('link') == ids['loan'] and val('amount') == '1000', tag + ': a loan repayment opens for editing on its loan')
+    open_tx('Loan Repayment: Hand loan'); edit(); ok(typ_now() == 'loan_repay_paid' and val('link') == ids['loan'] and val('amount') == '1000', tag + ': a loan repayment opens for editing on its loan')
     fill('amount', '9000'); done(); ok('exceeds' in pg.inner_text('.layer:last-child .ferr'), tag + ': it cannot be more than the loan'); fill('amount', '1500'); save(); pg.wait_for_timeout(120); pg.click('.layer:last-child .xbtn')
     ok(J("return D().loan['%s'].paid" % ids['loan']) == 1500, tag + ': ৳1,500 repaid after the edit')
     J("A.addSaving('fdr', { name: 'Edit FDR', principal: 20000, acc: acc('Cash'), opened: U.today() }); const p = A.addPerson({ name: 'Net Co' }).id; A.addEntry({ type: 'add_receivable', date: U.today(), amount: 900, person: p }); A.addEntry({ type: 'add_payable', date: U.today(), amount: 500, person: p }); A.settleNet(p);")
-    open_tx('New FDR: Edit FDR'); edit(); ok(val('type') == 'new_fdr' and val('name') == 'Edit FDR' and val('amount') == '20000', tag + ': an FDR entry opens for editing'); fill('amount', '25000'); fill('bank', 'City'); done(); pg.click('.layer:last-child .xbtn')
+    open_tx('New FDR: Edit FDR'); edit(); ok(typ_now() == 'new_fdr' and val('name') == 'Edit FDR' and val('amount') == '20000', tag + ': an FDR entry opens for editing'); fill('amount', '25000'); fill('bank', 'City'); done(); pg.click('.layer:last-child .xbtn')
     ok(J("const f = S.list('fdr').find(x => x.name === 'Edit FDR'); return [f.principal, f.bank, D().fdr[f.id].principal]") == [25000, 'City', 25000], tag + ': the FDR follows (৳25,000, bank City)')
     open_tx('Net Settlement with Net Co'); edit(); ok(pg.inner_text('.layer:last-child h2') == 'Edit Net Settlement' and val('amount') == '500', tag + ': a net settlement can be edited (amount, date, note)'); fill('amount', '200'); done(); pg.click('.layer:last-child .xbtn')
     ok(J("const p = S.list('ppl').find(x => x.name === 'Net Co'), o = L.owed(D().ppl[p.id]); return [o.recvDue, o.payDue]") == [700, 300], tag + ': ৳200 netted after the edit: ৳700 and ৳300 stay open')
@@ -768,16 +809,42 @@ def offline(p):
     pg.evaluate("navigator.serviceWorker.ready.then(() => 1)"); pg.wait_for_timeout(1500)
     ctx.set_offline(True); pg.reload(); pg.wait_for_selector('#app:not([hidden])', timeout=8000)
     ok(pg.text_content('#title') == 'Dashboard', 'no internet: the app still opens, straight to the Dashboard')
-    pg.click('#tabs .plus'); pg.click('.menu .btn:has-text("Income")'); pg.fill('.layer:last-child [data-k=amount]', '777'); pg.click('.layer:last-child [data-pk=acc] .dd'); pg.click('.layer:last-child [data-pk=acc] .it:has-text("Cash")'); pg.click('.layer:last-child [data-go]'); pg.wait_for_timeout(200)
+    pg.click('#tabs .plus'); pg.click('.addm [data-g=income]'); pg.fill('.layer:last-child [data-k=amount]', '777'); pg.click('.layer:last-child [data-pk=acc] .dd'); pg.click('.layer:last-child [data-pk=acc] .it:has-text("Cash")'); pg.click('.layer:last-child [data-go]'); pg.wait_for_timeout(200)
     pg.reload(); pg.wait_for_selector('#app:not([hidden])'); pg.click('#main .bal'); ok(num(pg.inner_text('.k:has(.l:text-is("Cash")) .v')) == 777, 'no internet: an entry is saved on the device and is there after reopening')
     for page in ['shopping', 'entries']: pg.click('#tabs [data-nav=%s]' % page)
     pg.click('#tabs [data-a=more]'); pg.click('.menu .btn:has-text("Income Tax")'); ok(pg.text_content('#title') == 'Income Tax', 'no internet: every page still opens')
+    b.close()
+def adjust(p):
+    # build 24 · Adjustment: a minus amount, typed or with ±; an account may go below zero. In a book of its own.
+    b = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox']); ctx = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True, service_workers='block'); pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append('PAGEERROR ' + str(e)))
+    pg.goto(URL); pg.fill('#gName', 'Rahim'); pg.fill('#gPin', '12345'); pg.fill('#gPin2', '12345'); pg.click('[data-g=create]'); pg.wait_for_selector('#app:not([hidden])')
+    tag = 'adjustment'; L0 = '.layer:last-child '
+    typ_now = lambda: pg.get_attribute(L0 + '[data-fa=pickKind]', 'data-type')
+    def open_adj(): pg.click('#tabs .plus'); pg.click('.addm [data-g=adj]'); pg.wait_for_timeout(100)
+    def fill(key, val): pg.fill(L0 + '[data-k=%s]' % key, str(val))
+    def cash_acc(): pg.click(L0 + '[data-pk=acc] .dd'); pg.click(L0 + '[data-pk=acc] .it:has-text("Cash")')
+    def save(): pg.click(L0 + '[data-go]'); pg.wait_for_timeout(200)
+    cash = lambda: pg.evaluate("async () => { const S = await import('./js/store.js'); return S.getD().acc[S.list('acc').find(a => a.name === 'Cash').id] || 0; }")
+    c24 = cash()
+    open_adj(); ok(typ_now() == 'adjustment' and pg.is_visible(L0 + '[data-fa=flip]') and 'below zero' in pg.inner_text(L0 + '[data-f=amount] .hint'), tag + ': Adjustment has ± beside the amount and says a balance may go below zero')
+    pg.click(L0 + '[data-fa=flip]'); pg.wait_for_timeout(60); ok(pg.input_value(L0 + '[data-k=amount]') == '' and 'Type the amount first' in pg.inner_text('#toast'), tag + ': ± with no amount asks for the amount')
+    amt = int(abs(c24)) + 2500; fill('amount', str(amt)); pg.click(L0 + '[data-fa=flip]'); pg.wait_for_timeout(60)
+    ok(pg.input_value(L0 + '[data-k=amount]') == str(-amt), tag + ': ± turns the amount into a minus (for a keypad without one)')
+    pg.click(L0 + '[data-fa=flip]'); pg.wait_for_timeout(60); ok(pg.input_value(L0 + '[data-k=amount]') == str(amt), tag + ': and back to plus')
+    pg.click(L0 + '[data-fa=flip]'); cash_acc(); fill('desc', 'Count correction b24'); save()
+    ok(pg.locator('#layers .layer').count() == 0 and abs(cash() - (c24 - amt)) < 0.01 and c24 - amt < 0, tag + ': an adjustment bigger than the balance is saved — Cash is below zero (a negative balance is accepted)')
+    open_adj(); fill('amount', str(amt)); cash_acc(); fill('desc', 'Count correction back b24'); save()
+    ok(abs(cash() - c24) < 0.01, tag + ': a plus adjustment brings it back')
+    open_adj(); pg.click(L0 + '[data-seg=type] [data-v=opening_balance]'); pg.wait_for_timeout(60); ok(typ_now() == 'opening_balance' and pg.is_visible(L0 + '[data-fa=flip]'), tag + ': Opening Balance is the second pill of Adjustment, with ± too')
+    pg.click(L0 + '[data-fa=pickKind]'); pg.click('.addm [data-g=income]'); pg.wait_for_timeout(80); ok(typ_now() == 'income' and not pg.is_visible(L0 + '[data-fa=flip]'), tag + ': other types have no ±'); pg.click('.layer:last-child .xbtn')
     b.close()
 with sync_playwright() as p:
     run(p, 390, 844, True)
     run(p, 1366, 768, False)
     run(p, 800, 900, False)
     offline(p)
+    adjust(p)
 bad = [e for e in errs if 'favicon' not in e]
 ok(not bad, 'no errors in the browser console' + (': ' + ' | '.join(bad[:5]) if bad else ''))
 print('\n%d checks, %d failed' % (n, fails)); sys.exit(1 if fails else 0)
