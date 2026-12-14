@@ -3,7 +3,7 @@
    Lines marked  >>> SET <<<  are the ones to fill in (see README.md).
    With GOOGLE_CLIENT_ID and REGISTRY_URL left empty the app still works:
    the book is kept on the device only, nothing is locked and no ads are shown.
-   After changing this file, also raise VERSION in sw.js so phones pick it up.
+   After changing this file, also raise BUILD in sw.js so phones pick it up.
    ============================================================ */
 window.DH_CONFIG = {
   VERSION: '1.0',
@@ -45,5 +45,10 @@ window.DH_CONFIG = {
   PIN_LOCK_SECONDS: 900,
 
   /* ---- Google Drive backups kept ---- */
-  BACKUP: { DAILY_KEEP: 30, MONTHLY_KEEP: 12, MANUAL_KEEP: 30 }
+  // Automatic backups in the owner's Google Drive, made at the first sync of a day:
+  //   one a day (the last DAILY_KEEP are kept), one a week (WEEKLY_KEEP) and one a month (MONTHLY_KEEP: 36 = 3 years).
+  //   MANUAL_KEEP: how many backups made with "Back up now" are kept.
+  //   MONTHLY_REPORT: true = at the start of a month the Excel report of the month that ended is saved in Drive and
+  //   e-mailed to every Admin (the owner's own note needs the Registry of build 29 or later — see the README).
+  BACKUP: { DAILY_KEEP: 30, WEEKLY_KEEP: 10, MONTHLY_KEEP: 36, MANUAL_KEEP: 30, MONTHLY_REPORT: true }
 };

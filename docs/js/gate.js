@@ -6,10 +6,10 @@ import * as A from './actions.js';
 import * as Acc from './account.js';
 import * as sync from './sync.js';
 import * as ads from './ads.js';
-import { $, h, showPage, initHistory, closeAll, paintMe, avatar, pages } from './ui.js';
+import { $, h, showPage, initHistory, closeAll, paintMe, avatar, pages, toast, view } from './ui.js';
 import { keyForm, openImport } from './settings.js';
 
-const CFG = () => globalThis.DH_CONFIG || {};
+const CFG = () => globalThis.DH_CONFIG || {}, num0 = x => +x || 0;
 const gate = () => $('#gate');
 const LOGO = '<img class="logo" src="icons/icon-192.png" alt=""><div class="name">Daily Hishab</div>';
 const links = () => '<div class="glinks"><a href="' + h(CFG().PRIVACY_URL || 'privacy.html') + '" target="_blank" rel="noopener">Privacy Policy</a><a href="about.html" target="_blank" rel="noopener">About</a></div>';
@@ -22,7 +22,11 @@ function enterApp() {
   if (!started) { started = true; initHistory(); }
   A.emiSync();
   showPage('dashboard', null, true); ads.zone('dashboard');
-  Acc.ensureStamp().catch(() => {}); Acc.checkStamp().then(() => ads.zone('dashboard')).catch(() => {});
+  // after a Refresh (app.js loads the app again): back on the page that was open — it had been opened already, so its
+  // gate is not asked again — and say how the refresh went
+  let rf = null; try { rf = JSON.parse(sessionStorage.getItem('dh_refresh') || 'null'); sessionStorage.removeItem('dh_refresh'); } catch (e) { /* ignore */ }
+  if (rf && Date.now() - num0(rf.at) < 60000) { if (rf.page && rf.page !== 'dashboard' && pages[rf.page]) showPage(rf.page, null, true); if (rf.msg) toast(String(rf.msg), !!rf.bad); }
+  Acc.ensureStamp().catch(() => {}); Acc.checkStamp().then(() => ads.zone(view.page)).catch(() => {});
   if (sessionStorage.getItem('dh_after') === 'import') { sessionStorage.removeItem('dh_after'); openImport(); }
 }
 const pendingJoin = () => { try { return localStorage.getItem('dh_join') || ''; } catch (e) { return ''; } };

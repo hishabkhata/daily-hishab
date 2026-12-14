@@ -18,7 +18,7 @@ export const EXPENSE_TYPES = ['expense', 'credit_purchase', 'gift'];
 // GIFT & DONATION — money given away: an expense like any other (Expense page, Dashboard, a project's cost), with its kind
 // kept on the entry (t.gk). The tax report reads the kind: a Zakat and a Donation are offered for the tax rebate, and
 // all of them go to the "festival and other special expense" line of the yearly expenses.
-export const GIFT_KINDS = [['sadaqah', 'Sadaqah'], ['gift', 'Gift'], ['donation', 'Donation'], ['zakat', 'Zakat'], ['other', 'Other']];
+export const GIFT_KINDS = [['sadaqah', 'Sadaqah'], ['gift', 'Gift'], ['donation', 'Donation / Dan'], ['zakat', 'Zakat'], ['other', 'Other']];
 export const giftKind = t => (t && t.type === 'gift' ? (GIFT_KINDS.find(k => k[0] === t.gk) || GIFT_KINDS[2])[1] : '');
 // the type as it is shown for one entry: a gift says its kind
 export const typeOf = t => (t && t.type === 'gift' ? giftKind(t) + ' (' + TYPE_LABEL.gift + ')' : typeLabel(t ? t.type : ''));

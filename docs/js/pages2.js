@@ -6,11 +6,13 @@ import { balances, periodSummary, incomeRows, expenseRows, projectTotals, unassi
 import { EMI_MONTHS, installment, firstBill, cardOverview } from './cards.js';
 import { curFYStart, fyLabel } from './tax.js';
 import { HEADS, taxCalc, taxReport, taxReportHtml, taxReportFile, REPORT_CSS } from './taxreport.js';
-import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, parseAmount, dateRange, MAIN } from './util.js';
+import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, parseAmount, dateRange, isDate, MAIN } from './util.js';
 import { accOpts, personOpts, prjOpts, catOpts, subOpts, personForm, projectForm, investmentForm, categoryForm, accountForm, quickCat, catAdd } from './form.js';
 import { nm, txRow, qs, partyRow, partyBal, accCard } from './pages.js';
 import * as ads from './ads.js';
 import { shopSaved } from './share.js';
+import { workbook } from './xlsx.js';
+import { dataSheets, reportSheet } from './export.js';
 
 const card = (title, body, extra) => '<div class="card"><h3><span>' + title + '</span>' + (extra || '') + '</h3>' + body + '</div>';
 
@@ -138,13 +140,14 @@ const REPORTS = [['inc', 'Income Report', 'in', 1, 'g'], ['exp', 'Expense Report
   ['invr', 'Investment Report', 'trend', 0, 'g'], ['bud', 'Budget (this month)', 'tag', 0, 'o'], ['acc', 'Account Balances', 'bank', 0, ''], ['ps', 'Party Balances', 'users', 0, 'vi']];
 pages.reports = { title: 'Reports', gate: go => ads.gate('reports', go), render() {
   const btn = r => '<button class="card tap" data-a="report" data-id="' + r[0] + '" style="display:flex;align-items:center;gap:12px">' + ico(r[2], r[4]) + '<b>' + r[1] + '</b></button>';
-  return '<div class="sec" style="margin-top:0">For a period</div>' + periodBar('rpt') + '<div class="grid w">' + REPORTS.filter(r => r[3]).map(btn).join('') + '</div><div class="sec">As of today</div><div class="grid w">' + REPORTS.filter(r => !r[3]).map(btn).join('') + '</div>';
+  return (A.isAdmin() ? '<div class="bar noprint"><button class="btn" data-a="xlsx">' + ic('sheet', 16, 2) + 'Export everything to Excel</button></div>' : '') + '<div class="sec" style="margin-top:0">For a period</div>' + periodBar('rpt') + '<div class="grid w">' + REPORTS.filter(r => r[3]).map(btn).join('') + '</div><div class="sec">As of today</div><div class="grid w">' + REPORTS.filter(r => !r[3]).map(btn).join('') + '</div>';
 } };
 const sumBy = (rows, key, valf) => { const m = {}; rows.forEach(x => { const k = key(x); m[k] = (m[k] || 0) + valf(x); }); return m; };
 const listMap = (m, cls) => Object.keys(m).sort((a, b) => m[b] - m[a]).map(k => kv(h(k), typeof m[k] === 'number' && cls !== 'n' ? money(m[k]) : m[k], cls === 'n' ? '' : cls)).join('') || '<div class="empty">None</div>';
 const two = (a, b) => '<div class="two"><div class="k"><div class="l">' + a[0] + '</div><div class="v ' + (a[2] || '') + '">' + a[1] + '</div></div>' + (b ? '<div class="k"><div class="l">' + b[0] + '</div><div class="v ' + (b[2] || '') + '">' + b[1] + '</div></div>' : '') + '</div>';
-function reportHtml(id) {
-  const B = S.B, D = getD(), r = range('rpt'), inP = t => t.date >= r.from && t.date <= r.to, live = D.live.filter(inP), b = balances(B, D);
+// rng: the period to work it out for ({from, to}); left out = the period chosen on the Reports page
+function reportHtml(id, rng) {
+  const B = S.B, D = getD(), r = rng || range('rpt'), inP = t => t.date >= r.from && t.date <= r.to, live = D.live.filter(inP), b = balances(B, D);
   const span = '<div class="sm mut" style="margin-bottom:10px">' + (r.from < '1900' ? 'All time' : niceDate(r.from) + ' – ' + niceDate(r.to > '9000' ? today() : r.to)) + '</div>', label = t => srcLabel(B, t);
   if (id === 'inc') { const I = incomeRows(B, D, r.from, r.to), m = sumBy(I.rows, x => label(x.t), x => x.amount); let tot = I.rows.reduce((a, x) => a + x.amount, 0), ch = 0; I.charges.forEach(c => { ch += c.amount; tot -= c.amount; if (c.kind === 'income') { const k = label(c.parent); if (m[k] !== undefined) m[k] = Math.max(0, m[k] - c.amount); } });
     let pt = 0; I.projects.forEach(p => { pt += p.profit; if (p.profit) m['Project profit — ' + p.name] = p.profit; }); tot += pt;
@@ -179,6 +182,37 @@ function reportHtml(id) {
 export function spentByCat(from, to) { const D = getD(), m = {}; expenseRows(S.B, D, from, to, {}).forEach(x => { if (x.t.cat) m[x.t.cat] = (m[x.t.cat] || 0) + x.amount; }); return m; }
 acts.report = el => { const r = REPORTS.find(x => x[0] === el.dataset.id); sheet(r[1], '', { head: '<button class="btn s noprint" data-a="print">Print</button>', render: () => reportHtml(r[0]) }); };
 acts.print = () => window.print();
+
+// ---------------------------------------------------------------- Export everything to Excel
+// One .xlsx file, made on the device: a tab for each part of the book (export.js → dataSheets) and a tab for each report,
+// read off the report as it is drawn (reportHtml), so a figure in the file is the figure on the screen.
+const XL_ABOUT = { Entries: 'Every entry, the newest first (reversed ones are marked)', Accounts: 'Each account and card with its balance', People: 'Debts and credits with each person', Loans: 'Loans given and taken, with what is left',
+  'Deposits & FDR': 'Deposits (DPS / savings) and FDRs', Investments: 'Capital, valuation and profit of each investment', Projects: 'Income, costs and profit of each project', Categories: 'Categories, sub-categories and monthly budgets',
+  Shopping: 'The shopping list and what was bought', 'EMI plans': 'Credit-card EMI plans' };
+const XL_PERIODS = [['month', 'This month'], ['last_month', 'Last month'], ['year', 'This year'], ['last_year', 'Last year'], ['all', 'All time'], ['custom', 'Custom dates']];
+const periodWords = r => (r.from < '1900' && r.to > '9000' ? 'All time' : (r.from < '1900' ? 'the beginning' : niceDate(r.from)) + ' – ' + niceDate(r.to > '9000' ? today() : r.to));
+// opt.by: who to name as the one who exported (the automatic monthly report has no person)
+export async function bookXlsx(rng, opt) {
+  const B = S.B, D = getD(), cu = A.user() || {}, u = get('usr', cu.id) || cu, period = periodWords(rng), bk = setting('book') || {};
+  const d = dataSheets(B, D, { today: today(), from: rng.from, to: rng.to, period, by: (opt && opt.by) || u.name || '', book: bk.name && bk.name !== 'Daily Hishab' ? bk.name : '' });
+  const reps = REPORTS.map(r => { const box = document.createElement('div'); box.innerHTML = reportHtml(r[0], rng); return reportSheet(r[1], r[3] ? '' : 'As of ' + niceDate(today()), box); });
+  const sheets = d.sheets.concat(reps), index = sheets.map(s => [s.name, XL_ABOUT[s.name] || (REPORTS.find(r => r[1] === s.name)[3] ? 'Report — for the period' : 'Report — as of today')]);
+  return workbook([{ name: 'Summary', widths: [46, 58], rows: d.summary.concat(index) }].concat(sheets));
+}
+acts.xlsx = () => {
+  if (!A.isAdmin()) { toast('Only an Admin can export the book.', true); return; }
+  const now = range('rpt'), same = XL_PERIODS.find(p => p[0] !== 'custom' && dateRange(p[0]).from === now.from && dateRange(p[0]).to === now.to);      // start on the period chosen on the Reports page
+  const v = { p: same ? same[0] : now.from > '1900' && now.to < '9000' ? 'custom' : 'year', f: same ? '' : now.from > '1900' ? now.from : '', t: same ? '' : now.to < '9000' ? now.to : '' };
+  form({ title: 'Export to Excel', submit: 'Export', values: v,
+    fields: [{ k: 'info', type: 'html', html: () => '<div class="note i">One Excel file (.xlsx) with a separate tab for each part: Summary, Entries, Accounts, People, Loans, Deposits &amp; FDR, Investments, Projects, Categories, Shopping, EMI plans — and one tab for each of the ' + REPORTS.length + ' reports.<br>It is made on this device and saved to your downloads; nothing is sent anywhere.</div>' },
+      { k: 'p', label: 'Period for the reports', type: 'select', opts: XL_PERIODS, hint: () => 'Income, Expense, Profit &amp; Loss, Cash Flow, Entry Summary and the Projects tab use this period. The other reports are as of today. The Entries tab always has every entry.' },
+      { k: 'f', label: 'From', type: 'date', half: true, show: () => v.p === 'custom', req: () => v.p === 'custom' }, { k: 't', label: 'To', type: 'date', half: true, show: () => v.p === 'custom', req: () => v.p === 'custom' }],
+    onSubmit: async (vv, F) => {
+      if (v.p === 'custom' && (!isDate(v.f) || !isDate(v.t) || v.f > v.t)) return 'Choose the two dates: “From” must not be after “To”.';
+      const bytes = await bookXlsx(v.p === 'custom' ? { from: v.f, to: v.t } : dateRange(v.p));
+      saveFile('Daily Hishab ' + today() + '.xlsx', bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); F.close(); toast('Excel file saved ✓');
+    } });
+};
 
 // ---------------------------------------------------------------- Income Tax (Bangladesh, estimate)
 let taxY = null;

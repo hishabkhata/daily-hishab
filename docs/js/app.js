@@ -1,5 +1,5 @@
 // Daily Hishab — start-up. Opens the book from the device (instant), then lets sync and the rest follow.
-import { openStore, on, list, getD, setting } from './store.js';
+import { openStore, on, list, getD, setting, flush } from './store.js';
 import * as sync from './sync.js';
 import * as Acc from './account.js';
 import * as ads from './ads.js';
@@ -7,7 +7,7 @@ import { $, $$, h, acts, inputs, render, showPage, setOnShow, menu, toast, view,
 import { route } from './gate.js';
 import './form.js';
 import { txRow, nm } from './pages.js';
-import './pages2.js';
+import { bookXlsx } from './pages2.js';
 import { syncText } from './settings.js';
 import { lc, money, setMain } from './util.js';
 
@@ -21,23 +21,50 @@ const mi = (icon, cls, text) => ico(icon, cls) + ' ' + text;
 // the round + (and “Add Entry” at the top of a PC): the ten choices — acts.plus is in form.js
 acts.more = () => menu('All pages', NAV.filter(n => ['dashboard', 'shopping', 'entries'].indexOf(n[0]) < 0).map(n => [mi(n[1], n[3], n[2]), () => showPage(n[0])]));
 acts.me = () => showPage('settings');
-// REFRESH — the round-arrows button at the top, and a pull down from the top of a page. It brings the book up to date
-// (with Google Drive, when this device is signed in), looks for a newer version of the app, and draws the page again.
+// The monthly Excel report (sync.js → monthlyReport) is the same file as "Export everything to Excel", for last month.
+sync.setReportMaker(rng => bookXlsx(rng, { by: 'Automatic monthly report' }));
+
+// REFRESH — the round-arrows button at the top, and a pull down from the top of a page. A REAL refresh: what was typed is
+// saved on the device, the book is brought up to date with Google Drive (when this device is signed in), a newer upload of
+// the app is fetched and switched on, and then the app is LOADED AGAIN from the start — it comes back on the page that was
+// open, says how it went, and does not ask the PIN again (the session is kept on the device; see gate.js → enterApp).
+// With no connection and nothing stored to load the app from, it only draws the page again.
 let refreshing = false;
+// Ask the browser for a newer sw.js; when there is one, wait until it has stored the new files and taken over (at most 15 s).
+// Returns true when the app that will be loaded is newer than the one on screen (also when it took over quietly before).
+let swNew = false;
+if ('serviceWorker' in navigator) { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) swNew = true; }); }
+async function newVersion() {
+  if (!('serviceWorker' in navigator)) return false;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration(); if (!reg) return false;
+    const was = reg.active; await reg.update();
+    const w = reg.installing || reg.waiting || (reg.active !== was ? reg.active : null);
+    if (w) await new Promise(res => { const t = setTimeout(res, 15000), chk = () => { if (w.state === 'activated' || w.state === 'redundant') { clearTimeout(t); res(); } }; w.addEventListener('statechange', chk); chk(); });
+    return swNew || !!(w && w.state === 'activated');
+  } catch (e) { return swNew; }                 // offline, or the browser refused: nothing newer to fetch now
+}
 acts.refresh = async () => {
   if (refreshing) return; refreshing = true; const b = $('#sync'); b.classList.add('rf');
-  let msg = 'Refreshed ✓', bad = false;
+  let msg = 'Refreshed ✓', bad = false, updated = false; const seen = new Promise(r => setTimeout(r, 450));      // let the turn of the arrows be seen
   try {
-    if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+    await flush();
     if (sync.configured() && sync.account()) { const r = await sync.syncNow(); bad = !!r.error; msg = r.error ? r.error : r.offline ? 'You are offline — this is what is saved on this device' : 'Up to date ✓'; }
-    else await new Promise(r => setTimeout(r, 450));              // let the turn of the arrows be seen
-    render();
+    updated = await newVersion();
   } catch (e) { bad = true; msg = (e && e.message) || 'Could not refresh'; }
-  refreshing = false; b.classList.remove('rf'); toast(msg, bad);
+  await seen;
+  // load the app again — unless there is no connection and no stored copy of the app to load it from
+  const stored = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+  if (navigator.onLine !== false || stored) {
+    try { sessionStorage.setItem('dh_refresh', JSON.stringify({ page: view.page, msg: updated && !bad ? 'Updated to the newest version ✓' : msg, bad, at: Date.now() })); } catch (e) { /* private mode: it opens on the Dashboard */ }
+    location.reload(); return;
+  }
+  render(); refreshing = false; b.classList.remove('rf'); toast(msg, bad);
 };
 acts.syncTap = acts.refresh;
-// Pull down to refresh (touch screens): from the top of a page, with no sheet open. The browser's own pull-to-reload is
-// switched off in the CSS, so the page is not loaded again from the start (and the PIN is not asked again).
+// Pull down to refresh (touch screens): from the top of a page, with no sheet open — the same Refresh as the button.
+// The browser's own pull-to-reload is switched off in the CSS: a short or accidental pull must not load the app again,
+// and the app's own Refresh saves and syncs first and comes back on the same page.
 { const ind = document.createElement('div'); ind.id = 'ptr'; ind.setAttribute('aria-hidden', 'true'); ind.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.13-9.36L23 10"/></svg>'; document.body.appendChild(ind);
   let x0 = 0, y0 = null, pulling = false; const NEED = 64;
   const atTop = () => (document.scrollingElement || document.documentElement).scrollTop <= 0;

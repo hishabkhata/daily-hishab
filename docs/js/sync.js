@@ -5,8 +5,8 @@
 // if it changed, merge (store.merge), write it back if this device has something new. No server of ours holds data.
 // The only server is the small Registry (registry/Registry.gs): it swaps Google's sign-in code for tokens (the
 // client secret must not be in a web page), refreshes them, and checks License Keys.
-import { S, local, setLocal, merge, snapshot, isSnapshot, restore, flush, hasBook, on } from './store.js';
-import { today } from './util.js';
+import { S, local, setLocal, merge, snapshot, isSnapshot, restore, flush, hasBook, on, list } from './store.js';
+import { today, lc } from './util.js';
 
 const CFG = () => globalThis.DH_CONFIG || {};
 export const configured = () => !!(CFG().GOOGLE_CLIENT_ID && CFG().REGISTRY_URL);
@@ -96,7 +96,8 @@ const download = id => g('GET', API + '/files/' + id + '?alt=media', { raw: true
 async function createFile(name, mime, appProperties, content, parent) {
   const meta = { name, mimeType: mime, appProperties }; if (parent) meta.parents = [parent];
   if (content === undefined) return g('POST', API + '/files?fields=id', { json: meta });
-  const bnd = 'dh' + Date.now(), body = '--' + bnd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + bnd + '\r\nContent-Type: ' + mime + '\r\n\r\n' + content + '\r\n--' + bnd + '--';
+  const bnd = 'dh' + Date.now(), head = '--' + bnd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + bnd + '\r\nContent-Type: ' + mime + '\r\n\r\n', tail = '\r\n--' + bnd + '--';
+  const body = typeof content === 'string' ? head + content + tail : new Blob([head, content, tail]);          // text (a book, a backup) or bytes (an Excel file)
   return g('POST', UP + '/files?uploadType=multipart&fields=id,md5Checksum,size', { body, headers: { 'Content-Type': 'multipart/related; boundary=' + bnd } });
 }
 const updateFile = (id, content) => g('PATCH', UP + '/files/' + id + '?uploadType=media&fields=id,md5Checksum,size&supportsAllDrives=true', { body: content, headers: { 'Content-Type': BOOK_MIME } });
@@ -173,29 +174,94 @@ async function backupFolder() {
   id = f.length ? f[0].id : (await createFile('Daily Hishab Backups', 'application/vnd.google-apps.folder', { dh: 'backups' })).id;
   setLocal('backupFolder', id); return id;
 }
-export const dailyKeep = () => { const n = (CFG().BACKUP || {}).DAILY_KEEP; return n == null ? 30 : Math.max(0, Number(n) || 0); };
+// How many of each kind are kept (config.js → BACKUP). Automatic ones: one a day for 30 days, one a week for 10 weeks,
+// one a month for 3 years. Apart from them: the newest 30 made with "Back up now", the newest 10 safety copies.
+export const backupKeep = () => { const c = CFG().BACKUP || {}, n = (v, d) => (v == null ? d : Math.max(0, Number(v) || 0));
+  return { daily: n(c.DAILY_KEEP, 30), weekly: n(c.WEEKLY_KEEP, 10), monthly: n(c.MONTHLY_KEEP, 36), manual: n(c.MANUAL_KEEP, 30), auto: 10 }; };
+export const dailyKeep = () => backupKeep().daily;
+// the week a day is in, as "2026-W51" (weeks begin on Monday; the week belongs to the year of its Thursday)
+export function weekOf(day) {
+  const d = new Date(day + 'T00:00:00Z'), wd = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - wd + 3);
+  const y = d.getUTCFullYear(), w = 1 + Math.round((d - Date.UTC(y, 0, 4)) / 604800000 + ((new Date(Date.UTC(y, 0, 4)).getUTCDay() + 6) % 7 - 3) / 7);
+  return y + '-W' + String(w).padStart(2, '0');
+}
 export const listBackups = () => listFiles("appProperties has { key='dh' and value='backup' } and trashed=false", 'id,name,size,createdTime,appProperties', '&orderBy=createdTime%20desc');
-const KIND_LABEL = { daily: 'Daily', monthly: 'Monthly', manual: 'Manual', auto: 'Before change' };
+const KIND_LABEL = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', manual: 'Manual', auto: 'Before change' };
 export async function backupNow(kind = 'manual', label) {
-  const folder = await backupFolder(), text = JSON.stringify(snapshot()), bytes = new TextEncoder().encode(text).length, d = new Date();
-  const name = 'Daily Hishab backup — ' + today() + ' ' + String(d.getHours()).padStart(2, '0') + '-' + String(d.getMinutes()).padStart(2, '0') + ' (' + (label || KIND_LABEL[kind] || kind) + ').json';
-  const f = await createFile(name, BOOK_MIME, { dh: 'backup', kind, book: bookId(), day: today() }, text, folder);
+  const folder = await backupFolder(), text = JSON.stringify(snapshot()), bytes = new TextEncoder().encode(text).length, d = new Date(), day = today();
+  const name = 'Daily Hishab backup — ' + day + ' ' + String(d.getHours()).padStart(2, '0') + '-' + String(d.getMinutes()).padStart(2, '0') + ' (' + (label || KIND_LABEL[kind] || kind) + ').json';
+  const f = await createFile(name, BOOK_MIME, { dh: 'backup', kind, book: bookId(), day, week: weekOf(day), month: day.slice(0, 7) }, text, folder);
   if (Number(f.size) !== bytes) { await g('DELETE', API + '/files/' + f.id).catch(() => {}); throw new AppError('VERIFY', 'The backup could not be verified and was discarded. Try again.'); }
   await prune().catch(e => console.warn('prune', e));          // older backups go only after a verified new one exists
   return { id: f.id, name };
 }
+// Of each kind the newest ones are kept and the rest deleted (the list comes newest first).
 async function prune() {
-  const keep = Object.assign({ daily: 30, monthly: 12, manual: 30, auto: 10 }, { daily: (CFG().BACKUP || {}).DAILY_KEEP, monthly: (CFG().BACKUP || {}).MONTHLY_KEEP, manual: (CFG().BACKUP || {}).MANUAL_KEEP }), seen = {};
-  for (const f of await listBackups()) { const k = (f.appProperties && f.appProperties.kind) || 'manual'; seen[k] = (seen[k] || 0) + 1; if (seen[k] > (keep[k] == null ? 30 : Math.max(0, Number(keep[k]) || 0))) await g('DELETE', API + '/files/' + f.id).catch(() => {}); }
+  const keep = backupKeep(), seen = {};
+  for (const f of await listBackups()) { const k = (f.appProperties && f.appProperties.kind) || 'manual'; seen[k] = (seen[k] || 0) + 1; if (seen[k] > (keep[k] == null ? 30 : keep[k])) await g('DELETE', API + '/files/' + f.id).catch(() => {}); }
 }
+// Automatic backups, at the first sync of a day on the owner's device:
+//   daily   — one for each day the app is used; the newest 30 are kept
+//   weekly  — one for each week (the first sync of the week); the newest 10
+//   monthly — one for each month (the first sync of the month); the newest 36 = 3 years
+// Each is a whole copy of the book, a file of its own, so deleting old daily ones never touches a weekly or monthly one.
+// Then, once a month: the Excel report of the month that has ended (monthlyReport, below).
 async function autoBackup() {
   if (!hasBook() || local('lastBackupDay') === today()) return;
-  // One automatic backup a day. Each is a "daily" one, so after a new one is saved and verified prune() leaves the newest 30
-  // (BACKUP.DAILY_KEEP) and deletes the oldest. (Until build 8 the first one of a month was kept apart as "monthly";
-  // those already in Drive are left alone, up to BACKUP.MONTHLY_KEEP of them.)
-  const all = await listBackups(), day = today(), mine = all.filter(f => f.appProperties && (f.appProperties.kind === 'daily' || f.appProperties.kind === 'monthly'));
-  if (!mine.some(f => f.appProperties.day === day)) await backupNow('daily');
+  const day = today(), all = await listBackups(), has = (kind, key, val) => all.some(f => f.appProperties && f.appProperties.kind === kind && f.appProperties[key] === val);
+  if (!has('daily', 'day', day)) await backupNow('daily');
+  if (!has('weekly', 'week', weekOf(day))) await backupNow('weekly');
+  if (!has('monthly', 'month', day.slice(0, 7))) await backupNow('monthly');
   setLocal('lastBackupDay', day);
+  monthlyReport().catch(e => console.warn('report', e));
+}
+
+// ---------------------------------------------------------------- the monthly report (an Excel file) and its e-mail
+// At the first sync of a month the owner's device makes "Export everything to Excel" for the month that has just ended,
+// saves it in the backups folder, and has it sent to every Admin:
+//   · the other Admins (staff with the role Admin and a Google address): the file is shared with them to read, and GOOGLE
+//     sends each of them its "shared with you" e-mail with the link — nothing but Drive is involved
+//   · the owner: the Registry sends a short note with the link to the owner's own, verified address (action "mailme";
+//     an older Registry does not know it, and then the owner simply finds the file in Drive and in Settings)
+// The file itself never leaves the owner's Drive. Reports are kept as long as monthly backups (36).
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+let reportMaker = null;                        // ({ from, to }) → Promise<Uint8Array>; set by app.js (the report is drawn by the pages)
+export const setReportMaker = fn => { reportMaker = fn; };
+export const monthlyReportOn = () => (CFG().BACKUP || {}).MONTHLY_REPORT !== false;
+export const listReports = () => listFiles("appProperties has { key='dh' and value='report' } and trashed=false", 'id,name,size,createdTime,appProperties', '&orderBy=createdTime%20desc');
+export const reportLink = id => 'https://drive.google.com/file/d/' + id + '/view';
+export const monthWords = m => MONTHS[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4);
+// the month before the one `day` is in → { month: '2026-11', from, to }
+export function lastMonth(day) { const y = +day.slice(0, 4), m = +day.slice(5, 7), py = m === 1 ? y - 1 : y, pm = m === 1 ? 12 : m - 1, mm = py + '-' + String(pm).padStart(2, '0');
+  return { month: mm, from: mm + '-01', to: mm + '-' + String(new Date(Date.UTC(py, pm, 0)).getUTCDate()).padStart(2, '0') }; }
+export async function monthlyReport(force) {
+  if (!reportMaker || !monthlyReportOn() || isMember() || !hasBook()) return null;
+  const p = lastMonth(today()), done = local('lastReport');
+  if (!force && done && done.month === p.month) return null;
+  if (!list('tx').some(t => t.date <= p.to)) return null;                    // the book has nothing from that month or before
+  let f = (await listReports()).find(x => x.appProperties && x.appProperties.month === p.month && x.appProperties.book === bookId());
+  if (!f) {
+    const bytes = await reportMaker({ from: p.from, to: p.to }), name = 'Daily Hishab report — ' + p.month + ' (' + monthWords(p.month) + ').xlsx';
+    f = await createFile(name, XLSX_MIME, { dh: 'report', kind: 'report', book: bookId(), month: p.month }, bytes, await backupFolder());
+    if (Number(f.size) !== bytes.length) { await g('DELETE', API + '/files/' + f.id).catch(() => {}); throw new AppError('VERIFY', 'The monthly report could not be verified and was discarded.'); }
+    f.name = name;
+    const keep = backupKeep().monthly; (await listReports()).slice(keep).forEach(old => g('DELETE', API + '/files/' + old.id).catch(() => {}));
+  }
+  // sent already (by this or by another device of the owner — the file carries the mark): nothing more to do
+  if (!force && f.appProperties && f.appProperties.sent) { setLocal('lastReport', { month: p.month, id: f.id, name: f.name, at: f.appProperties.sent, sent: [], failed: [], other: true }); await flush(); return null; }
+  // send it: the other Admins through Drive's own e-mail, the owner through the Registry
+  const me = lc((account() || {}).email), words = monthWords(p.month), sent = [], failed = [];
+  const admins = list('usr').filter(u => u.role === 'Admin' && (u.st || 'Active') === 'Active' && lc(u.email) && lc(u.email) !== me).map(u => lc(u.email)).filter((e, i, a) => a.indexOf(e) === i);
+  for (const email of admins) {
+    try { await g('POST', API + '/files/' + f.id + '/permissions?sendNotificationEmail=true&emailMessage=' + q('Daily Hishab — the monthly report for ' + words + '. Open it in Excel or Google Sheets: one tab for each part of the book and for each report.') + '&fields=id', { json: { type: 'user', role: 'reader', emailAddress: email } }); sent.push(email); }
+    catch (e) { failed.push(email); }
+  }
+  let mine = false;
+  try { const r = await registry('mailme', { idToken: await idToken(), month: words, link: reportLink(f.id) }); mine = !!(r && r.ok); } catch (e) { /* offline, or an older Registry: the file is in Drive all the same */ }
+  await g('PATCH', API + '/files/' + f.id + '?fields=id', { json: { appProperties: { sent: today() } } }).catch(() => {});      // so that a second device of the owner does not send it again
+  setLocal('lastReport', { month: p.month, id: f.id, name: f.name, at: today(), sent, failed, mine });
+  await flush();
+  return { id: f.id, name: f.name, sent, failed, mine };
 }
 export async function readBackup(id) { const snap = await download(id); if (!isSnapshot(snap)) throw new AppError('BAD_FILE', 'This backup cannot be read.'); return snap; }
 // Restore = verify the backup, keep a safety copy of today's data, replace the book, sync.

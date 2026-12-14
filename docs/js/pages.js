@@ -5,7 +5,7 @@ import { pages, acts, inputs, h, sheet, ask, menu, form, toast, render, kpi, kv,
 import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, standing, owed, personStatement, srcLabel, savingGain, typeOf, giftKind } from './ledger.js';
 import { cardOverview, EMI_MONTHS, installment } from './cards.js';
 import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, byDateAsc, lc, MAIN } from './util.js';
-import { openEntry, accountForm, personForm, prjOpts, setoffForm } from './form.js';
+import { openEntry, accountForm, personForm, prjOpts, setoffForm, goShop } from './form.js';
 import './share.js';                       // the Share button of a person's page (acts.sharePerson)
 
 export const nm = (coll, id) => { const r = S.B[coll][id]; return r && !r.d ? r.name : id ? '(deleted)' : ''; };
@@ -118,32 +118,51 @@ const dashAcc = () => { let id = ''; try { id = localStorage.getItem('dh_dash_ac
 const accSub = a => (ACC_KIND[a.type] || a.type) + ((a.cur || 'BDT') !== 'BDT' ? ' · ' + a.cur : '');
 const q = (icon, label, color, attrs, cls) => '<button class="q' + (cls || '') + '" ' + attrs + '><span class="qi" style="--c:' + color + '">' + ic(icon, 24) + '</span><span>' + label + '</span></button>';
 // The shortcuts: two tabs over one card — Quick Pages at the left, Quick Entry at the far right. The open tab shares the
-// card's background and runs into it. Two rows are shown; the last tile ("All pages" / "All entries") opens the rest in
-// new rows under them. The tab that was open is remembered on the device.
+// card's background and runs into it. Two rows are shown; the last tile ("All pages" / "All entries") gives its place to
+// the rest, in new rows — there is no "Show less" tile. The rows close again when the open tab is tapped, the other tab
+// is opened, or the Dashboard is left. The tab that was open is remembered on the device.
 // Quick Pages: page, icon, name, colour. The first seven leave out what the bottom menu already has (Shopping, Entries).
 const QPAGES = [['accounts', 'bank', 'Accounts', '#0D9488'], ['income', 'in', 'Income', '#059669'], ['expense', 'out', 'Expense', '#E11D48'], ['payments', 'pay', 'Payments', '#7C3AED'],
   ['people', 'users', 'Debts &amp; Credits', '#D97706'], ['investments', 'trend', 'Investments', '#2563EB'], ['reports', 'chart', 'Reports', '#4F46E5'],
   ['entries', 'list', 'Entries', '#2563EB'], ['shopping', 'bag', 'Shopping', '#0891B2'], ['projects', 'folder', 'Projects', '#D97706'], ['tax', 'tax', 'Income Tax', '#DC2626'], ['categories', 'tag', 'Categories', '#0D9488'], ['settings', 'sliders', 'Settings', '#475569']];
-// Quick Entry: entry type, icon, name, colour — every type of the Add Entry form ("credit" = an expense bought on credit, বাকি).
-const QENTRY = [['expense', 'out', 'Expense', '#E11D48'], ['income', 'in', 'Income', '#059669'], ['transfer', 'swap', 'Transfer', '#2563EB'], ['receive_payment', 'recv', 'Receive Payment', '#0D9488'],
-  ['make_payment', 'pay', 'Make Payment', '#7C3AED'], ['pay_bill', 'bill', 'Pay Bill', '#D97706'], ['credit', 'later', 'Buy on Credit', '#DB2777'],
-  ['advance_payment', 'adv', 'Advance Payment', '#4F46E5'], ['add_receivable', 'owed', 'Add Receivable', '#059669'], ['add_payable', 'owe', 'Add Payable', '#DC2626'], ['loan_given', 'loan', 'Loan Given', '#D97706'],
-  ['loan_received', 'loan', 'Loan Received', '#7C3AED'], ['loan_repay_received', 'retin', 'Loan Repaid to Me', '#059669'], ['loan_repay_paid', 'retout', 'Repay a Loan', '#E11D48'], ['new_investment', 'trend', 'New Investment', '#2563EB'],
-  ['profit_received', 'coins', 'Profit Received', '#059669'], ['capital_withdrawal', 'down', 'Capital Withdrawal', '#D97706'], ['new_deposit', 'safe', 'New Deposit', '#2563EB'], ['new_fdr', 'lock', 'New FDR', '#0891B2'],
-  ['deposit_withdrawal', 'up', 'Withdraw Deposit / FDR', '#0D9488'], ['fdr_interest', 'pct', 'FDR Interest', '#059669'], ['adjustment', 'sliders', 'Adjustment', '#475569'], ['opening_balance', 'flag', 'Opening Balance', '#475569']];
+// Quick Entry: key, icon, name, colour — EVERY way to record something, in the order of the + button (Add Entry):
+// Income · Expense · Gift & Donation · Transfer · Loans & Repayment · Bill & Payments · Investment & Returns · Deposits & FDR ·
+// Adjustment · Shopping List — and inside a choice, its types in the order of their pills.
+// A key is an entry type, or: "credit" = an expense bought on credit (বাকি) · "gift:<kind>" = a Gift & Donation of that kind
+// (Sadaqah, Gift, Donation, Zakat, Other — the order of the form) · "setoff" = a set-off (no cash; it asks with whom), kept with
+// the dues · "shop" = the Shopping List. tests/browser/walk.py compares this list with the + button, so nothing can be left out.
+export const QENTRY = [['income', 'in', 'Income', '#059669'], ['expense', 'out', 'Expense', '#E11D48'], ['credit', 'later', 'Buy on Credit', '#DB2777'],
+  ['gift:sadaqah', 'gift', 'Sadaqah', '#DB2777'], ['gift:gift', 'gift', 'Gift', '#7C3AED'], ['gift:donation', 'gift', 'Donation / Dan', '#0D9488'], ['gift:zakat', 'gift', 'Zakat', '#059669'], ['gift:other', 'gift', 'Other Gift', '#475569'],
+  ['transfer', 'swap', 'Transfer', '#2563EB'],
+  ['loan_given', 'loan', 'Loan Given', '#D97706'], ['loan_received', 'loan', 'Loan Received', '#7C3AED'], ['loan_repay_received', 'retin', 'Loan Repaid to Me', '#059669'], ['loan_repay_paid', 'retout', 'Repay a Loan', '#E11D48'],
+  ['pay_bill', 'bill', 'Pay Bill', '#D97706'], ['make_payment', 'pay', 'Make Payment', '#7C3AED'], ['receive_payment', 'recv', 'Receive Payment', '#0D9488'], ['advance_payment', 'adv', 'Advance Payment', '#4F46E5'],
+  ['add_payable', 'owe', 'Add Payable', '#DC2626'], ['add_receivable', 'owed', 'Add Receivable', '#059669'], ['setoff', 'swap', 'Set-off (No&nbsp;Cash)', '#475569'],
+  ['new_investment', 'trend', 'New Investment', '#2563EB'], ['profit_received', 'coins', 'Profit Received', '#059669'], ['capital_withdrawal', 'down', 'Capital Withdrawal', '#D97706'],
+  ['new_deposit', 'safe', 'New Deposit', '#2563EB'], ['new_fdr', 'lock', 'New FDR', '#0891B2'], ['deposit_withdrawal', 'up', 'Withdraw Deposit / FDR', '#0D9488'], ['fdr_interest', 'pct', 'FDR Interest', '#059669'],
+  ['adjustment', 'sliders', 'Adjustment', '#475569'], ['opening_balance', 'flag', 'Opening Balance', '#475569'], ['shop', 'bag', 'Shopping List', '#0891B2']];
+// what a tile does: the form on its type (with the kind of an expense or of a gift chosen), or an action of its own
+const qAttr = k => (k === 'setoff' ? 'data-a="qSetoff"' : k === 'shop' ? 'data-a="qShop"' : k === 'credit' ? 'data-a="addEntry" data-type="expense" data-credit="1"'
+  : k.indexOf('gift:') === 0 ? 'data-a="addEntry" data-type="gift" data-gk="' + k.slice(5) + '"' : 'data-a="addEntry" data-type="' + k + '"');
 const QSHOWN = 7;
 let qOpen = false;
 const qTab = () => { try { return localStorage.getItem('dh_qtab') === 'entry' ? 'entry' : 'pages'; } catch (e) { return 'pages'; } };
 function quick() {
   const tab = qTab(), entry = tab === 'entry', all = entry ? QENTRY : QPAGES;
-  const tile = (x, cls) => q(x[1], x[2], x[3], entry ? 'data-a="addEntry" data-type="' + (x[0] === 'credit' ? 'expense" data-credit="1' : x[0]) + '"' : 'data-a="nav" data-nav="' + x[0] + '"', cls);
+  const tile = (x, cls) => q(x[1], x[2], x[3], entry ? qAttr(x[0]) : 'data-a="nav" data-nav="' + x[0] + '"', cls);
   const tb = (key, icon, label) => '<button class="qtab' + (tab === key ? ' on' : '') + '" role="tab" id="qt-' + key + '" aria-selected="' + (tab === key) + '" aria-controls="qpanel" data-a="qTab" data-t="' + key + '">' + ic(icon, 16, 2.2) + '<span>' + label + '</span></button>';
   return '<section class="qs" data-t="' + tab + '"><div class="qtabs" role="tablist" aria-label="Shortcuts">' + tb('pages', 'grid', 'Quick Pages') + tb('entry', 'bolt', 'Quick Entry') + '</div>' +
     '<div class="qa" id="qpanel" role="tabpanel" aria-labelledby="qt-' + tab + '">' + all.slice(0, QSHOWN).map(x => tile(x)).join('') +
-    q(qOpen ? 'upc' : 'grid', qOpen ? 'Show less' : entry ? 'All entries' : 'All pages', '#475569', 'data-a="qMore" aria-expanded="' + qOpen + '"', ' qm') + (qOpen ? all.slice(QSHOWN).map(x => tile(x, ' x')).join('') : '') + '</div></section>';
+    (qOpen ? all.slice(QSHOWN).map(x => tile(x, ' x')).join('') : q('grid', entry ? 'All entries' : 'All pages', '#475569', 'data-a="qMore" aria-expanded="false"', ' qm')) + '</div></section>';
 }
 acts.qTab = el => { const key = el.dataset.t, kb = el.matches(':focus-visible'); try { localStorage.setItem('dh_qtab', key); } catch (e) { /* ignore */ } qOpen = false; render(); const b = document.getElementById('qt-' + key); if (b && kb) b.focus(); };
-acts.qMore = () => { qOpen = !qOpen; render(); };
+acts.qMore = el => { const kb = el && el.matches(':focus-visible'); qOpen = true; render(); const first = document.querySelector('.qs .q.x'); if (first && kb) first.focus(); };
+// Set-off from the Dashboard: it needs someone who owes you and whom you owe — they are listed with both figures.
+acts.qSetoff = () => {
+  const B = S.B, D = getD(), both = list('ppl').map(p => ({ p, s: standing(B, D, p.id) })).filter(x => x.s.recv > 0 && x.s.pay > 0).sort((a, b) => a.p.name.localeCompare(b.p.name));
+  if (!both.length) { toast('Nothing to set off: it needs someone who owes you and whom you also owe.', true); return; }
+  choose({ title: 'Set off with …', ph: 'Search people', items: both.map(x => ({ id: x.p.id, label: x.p.name, sub: 'Owes you ' + money(x.s.recv) + ' · you owe ' + money(x.s.pay) })), onPick: id => setoffForm(id) });
+};
+acts.qShop = () => goShop();
 // the same, small: the row of actions at the top of a page
 export const qs = (icon, label, color, attrs, title) => '<button class="q" ' + attrs + ' title="' + title + '" aria-label="' + title + '"><span class="qi" style="--c:' + color + '">' + ic(icon, 20) + '</span><span>' + label + '</span></button>';
 pages.dashboard = { title: 'Dashboard', leave() { balOn = false; qOpen = false; }, render() {

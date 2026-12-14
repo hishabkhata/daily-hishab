@@ -25,7 +25,7 @@ export const KINDS = [
   { id: 'adj', name: 'Adjustment', sub: 'Negative balance accepted', ic: 'sliders', c: '#475569', types: [['adjustment', 'Adjustment (+/−)'], ['opening_balance', 'Opening Balance (+/−)']] },
   { id: 'shop', name: 'Shopping List', sub: 'Items to buy', ic: 'bag', c: '#0891B2', types: [] }];
 export const kindOf = type => KINDS.find(g => g.types.some(x => x[0] === type)) || KINDS[1];
-const goShop = () => { showPage('shopping'); setTimeout(() => { const e = $('#shopNew'); if (e) e.focus(); }, 80); };
+export const goShop = () => { showPage('shopping'); setTimeout(() => { const e = $('#shopNew'); if (e) e.focus(); }, 80); };
 // How the choices are drawn: the first two (Income, Expense) as two large buttons side by side; the others as a list —
 // the icon, the name with a line about it, and an arrow.
 const kindsHtml = (list, cur) => { const b = (g, cls, end) => '<button type="button" class="' + cls + (g.id === cur ? ' on' : '') + '" data-g="' + g.id + '" style="--c:' + g.c + '"' + (g.id === cur ? ' aria-current="true"' : '') + '><i>' + ic(g.ic, 20, 2.1) + '</i><span class="m"><b>' + h(g.name) + '</b><small>' + h(g.sub) + '</small></span>' + end + '</button>';
@@ -192,7 +192,7 @@ export function openEntry(pre = {}) {
   if (edit && edit.type === 'settlement') { settlementForm(edit); return; }
   const B = S.B, v = { type: pre.type || 'expense', date: today(), credit: !!pre.credit, cur: 'BDT', amount: pre.amount || '', rate: '', acc: pre.acc || '', from: pre.from || '', to: pre.to || '', cat: '', sub: '', person: pre.person || '', prj: '', inv: pre.inv || '',
     link: pre.link || '', paid: '', alloc: false, al_d0: '', al_d1: '', al_d2: '', al_d3: '', al_l0: '', al_l1: '', al_l2: '', al_l3: '', al_new: '', al_kind: 'exp', al_cat: '', al_sub: '', al_lname: '', rn: 0, ra1: '', rk1: 'exp', rc1: '', rs1: '', rl1: '', ra2: '', rk2: 'exp', rc2: '', rs2: '', rl2: '', ra3: '', rk3: 'exp', rc3: '', rs3: '', rl3: '',
-    onPerson: false, onPrj: false, onMore: false, ek: pre.credit ? 'credit' : 'paid', gk: 'sadaqah', ma_n: 0, ma_a1: '', ma_m1: '', ma_a2: '', ma_m2: '', ma_a3: '', ma_m3: '', feeOn: false, feeType: 'amt', fee: '', feeCat: defaultFeeCat(), desc: pre.desc || '', ref: '', note: '', name: '', bank: '', srate: '', maturity: '', due: '', reason: '' };
+    onPerson: false, onPrj: false, onMore: false, ek: pre.credit ? 'credit' : 'paid', gk: GIFT_KINDS.some(k => k[0] === pre.gk) ? pre.gk : 'sadaqah', ma_n: 0, ma_a1: '', ma_m1: '', ma_a2: '', ma_m2: '', ma_a3: '', ma_m3: '', feeOn: false, feeType: 'amt', fee: '', feeCat: defaultFeeCat(), desc: pre.desc || '', ref: '', note: '', name: '', bank: '', srate: '', maturity: '', due: '', reason: '' };
   if (edit) {
     const own = OWNER[edit.type], rec = (own && get(own, edit.link)) || {}, feeRow = B.tx['F' + edit.id], abs = Math.abs(num(edit.amt));
     Object.assign(v, { type: edit.type === 'credit_purchase' ? 'expense' : edit.type, credit: edit.type === 'credit_purchase', ek: edit.type === 'credit_purchase' ? 'credit' : 'paid', gk: edit.gk || 'donation', date: edit.date, acc: edit.acc || '', cat: edit.cat || '', sub: edit.sub || '', person: edit.person || '', prj: edit.prj || '', inv: edit.inv || '',
@@ -464,5 +464,5 @@ export function openEntry(pre = {}) {
 }
 // THE + BUTTON (the round + of a phone, “Add Entry” at the top of a PC): the ten choices, then the form on that choice
 acts.plus = () => kindSheet({ title: 'Add Entry', sub: 'What do you want to record?', shop: true, onPick: g => (g.id === 'shop' ? goShop() : openEntry({ type: g.types[0][0] })) });
-acts.addEntry = el => openEntry({ type: el.dataset.type || 'expense', credit: el.dataset.credit === '1', person: el.dataset.person || '', link: el.dataset.link || '', acc: el.dataset.acc || '', to: el.dataset.to || '', inv: el.dataset.inv || '' });
+acts.addEntry = el => openEntry({ type: el.dataset.type || 'expense', credit: el.dataset.credit === '1', gk: el.dataset.gk || '', person: el.dataset.person || '', link: el.dataset.link || '', acc: el.dataset.acc || '', to: el.dataset.to || '', inv: el.dataset.inv || '' });
 acts.editEntry = el => openEntry({ edit: el.dataset.id });
