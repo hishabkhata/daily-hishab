@@ -121,7 +121,7 @@ def run(p, width, height, mobile):
     pg.click('[data-a=dashAcc]'); choose('All accounts'); ok('All accounts' in pg.inner_text('.acsel'), tag + ': and back to all accounts')
     # the shortcuts: two tabs over one card — Quick Pages at the left, Quick Entry at the far right
     box = lambda sel: pg.locator(sel).bounding_box(); css = lambda sel, prop: pg.evaluate("([s, p]) => getComputedStyle(document.querySelector(s))[p]", [sel, prop])
-    tiles = lambda: [t.strip().replace('\n', ' ') for t in pg.locator('.qs .q').all_inner_texts()]
+    tiles = lambda: [t.strip().replace('\n', ' ').replace('\xa0', ' ') for t in pg.locator('.qs .q').all_inner_texts()]
     rows = lambda: len(set(round(b.bounding_box()['y']) for b in pg.locator('.qs .q').all()))
     ok([t.strip() for t in pg.locator('.qtab').all_inner_texts()] == ['Quick Pages', 'Quick Entry'] and pg.get_attribute('#qt-pages', 'aria-selected') == 'true', tag + ': the shortcuts have two tabs — Quick Pages (open at first) and Quick Entry')
     card, tl, tr = box('.qs .qa'), box('#qt-pages'), box('#qt-entry')
@@ -131,25 +131,49 @@ def run(p, width, height, mobile):
     ok(css('#qt-entry', 'backgroundColor') == 'rgba(0, 0, 0, 0)', tag + ': the other tab has no background')
     ok(tiles() == ['Accounts', 'Income', 'Expense', 'Payments', 'Debts & Credits', 'Investments', 'Reports', 'All pages'] and rows() == (2 if width < 1024 else 1), tag + ': Quick Pages shows eight tiles' + (' in two rows' if width < 1024 else ' in one row'))
     pg.click('.qs .qm'); pg.wait_for_timeout(300)
-    ok(tiles()[7] == 'Show less' and tiles()[8:] == ['Entries', 'Shopping', 'Projects', 'Income Tax', 'Categories', 'Settings'] and pg.locator('#layers .layer').count() == 0 and rows() == (4 if width < 1024 else 2), tag + ': "All pages" shows the other pages in new rows (no list opens over the page)'); noscroll('Dashboard, all pages'); shot('05b-quick-pages-all')
+    ok(tiles()[:7] == ['Accounts', 'Income', 'Expense', 'Payments', 'Debts & Credits', 'Investments', 'Reports'] and tiles()[7:] == ['Entries', 'Shopping', 'Projects', 'Income Tax', 'Categories', 'Settings'] and pg.locator('.qs .qm').count() == 0 and pg.locator('#layers .layer').count() == 0 and rows() == (4 if width < 1024 else 2),
+       tag + ': "All pages" gives its place to the other pages, in new rows (no list opens over the page, and no "Show less" tile)'); noscroll('Dashboard, all pages'); shot('05b-quick-pages-all')
     pg.click('.qs .q:has-text("Categories")'); ok(pg.text_content('#title') == 'Categories', tag + ': a tile of the new rows opens its page'); nav('dashboard')
     ok(len(tiles()) == 8, tag + ': back on the Dashboard the extra rows are closed again')
-    pg.click('.qs .qm'); pg.click('.qs .qm'); ok(len(tiles()) == 8 and tiles()[7] == 'All pages', tag + ': "Show less" closes them')
+    pg.click('.qs .qm'); pg.wait_for_timeout(60); ok(len(tiles()) == 13, tag + ': opened again'); pg.click('#qt-pages'); pg.wait_for_timeout(60); ok(len(tiles()) == 8 and tiles()[7] == 'All pages', tag + ': tapping the open tab closes the extra rows')
     pg.click('.qs .q:has-text("Payments")'); ok(pg.text_content('#title') == 'Payments', tag + ': tile "Payments" opens the Payments page'); nav('dashboard')
     pg.click('#qt-entry'); pg.wait_for_timeout(80); card, tr = box('.qs .qa'), box('#qt-entry')
     ok(pg.get_attribute('#qt-entry', 'aria-selected') == 'true' and abs(tr['y'] + tr['height'] - card['y']) < 1 and css('#qt-entry', 'backgroundColor') == css('.qs .qa', 'backgroundColor') and css('.qs .qa', 'borderTopRightRadius') == '0px' and css('.qs .qa', 'borderTopLeftRadius') != '0px' and css('#qt-pages', 'backgroundColor') == 'rgba(0, 0, 0, 0)',
        tag + ': Quick Entry opens: now that tab runs into the card')
-    ok(tiles() == ['Expense', 'Income', 'Transfer', 'Receive Payment', 'Make Payment', 'Pay Bill', 'Buy on Credit', 'All entries'] and rows() == (2 if width < 1024 else 1), tag + ': Quick Entry shows eight tiles'); shot('05c-quick-entry')
+    # build 25 · Quick Entry is sorted as the + button (Add Entry) is, and nothing of it is missing: every kind of Gift & Donation,
+    # a set-off (no cash) and the Shopping List are tiles too
+    ok(tiles() == ['Income', 'Expense', 'Buy on Credit', 'Sadaqah', 'Gift', 'Donation / Dan', 'Zakat', 'All entries'] and rows() == (2 if width < 1024 else 1), tag + ': Quick Entry shows eight tiles, in the order of Add Entry: Income, Expense (and on credit), then Gift & Donation by kind'); shot('05c-quick-entry')
     pg.click('.qs .qm'); pg.wait_for_timeout(300); n_all = pg.locator('.qs .q').count()
-    ok(n_all == 24 and pg.locator('#layers .layer').count() == 0, tag + ': "All entries" shows every entry type in new rows (23 types)'); noscroll('Dashboard, all entries'); shot('05d-quick-entry-all')
-    want = ['expense', 'income', 'transfer', 'receive_payment', 'make_payment', 'pay_bill', 'expense', None, 'advance_payment', 'add_receivable', 'add_payable', 'loan_given', 'loan_received', 'loan_repay_received', 'loan_repay_paid', 'new_investment', 'profit_received', 'capital_withdrawal', 'new_deposit', 'new_fdr', 'deposit_withdrawal', 'fdr_interest', 'adjustment', 'opening_balance']
-    got = []
+    ok(n_all == 30 and pg.locator('.qs .qm').count() == 0 and pg.locator('#layers .layer').count() == 0, tag + ': "All entries" gives its place to the rest: every way to record something, 30 tiles, no "Show less" tile'); noscroll('Dashboard, all entries'); shot('05d-quick-entry-all')
+    ok(tiles()[:7] == ['Income', 'Expense', 'Buy on Credit', 'Sadaqah', 'Gift', 'Donation / Dan', 'Zakat'] and tiles()[7:] == ['Other Gift', 'Transfer', 'Loan Given', 'Loan Received', 'Loan Repaid to Me', 'Repay a Loan', 'Pay Bill', 'Make Payment', 'Receive Payment', 'Advance Payment', 'Add Payable', 'Add Receivable', 'Set-off (No Cash)',
+                           'New Investment', 'Profit Received', 'Capital Withdrawal', 'New Deposit', 'New FDR', 'Withdraw Deposit / FDR', 'FDR Interest', 'Adjustment', 'Opening Balance', 'Shopping List'],
+       tag + ': the new rows go on in the same order: Transfer, Loans & Repayment, Bill & Payments (with Set-off), Investment & Returns, Deposits & FDR, Adjustment, Shopping List')
+    want = ['income', 'expense', 'expense', 'gift:sadaqah', 'gift:gift', 'gift:donation', 'gift:zakat', 'gift:other', 'transfer', 'loan_given', 'loan_received', 'loan_repay_received', 'loan_repay_paid', 'pay_bill', 'make_payment', 'receive_payment', 'advance_payment', 'add_payable', 'add_receivable', 'SETOFF',
+            'new_investment', 'profit_received', 'capital_withdrawal', 'new_deposit', 'new_fdr', 'deposit_withdrawal', 'fdr_interest', 'adjustment', 'opening_balance', 'SHOP']
+    got = []; on = lambda seg, v: 'on' in (pg.get_attribute('.layer:last-child [data-seg=%s] [data-v=%s]' % (seg, v), 'class') or '')
     for i in range(n_all):
-        if want[i] is None: got.append(None); continue
-        pg.locator('.qs .q').nth(i).click(); pg.wait_for_timeout(50); got.append(typ_now() if pg.locator('.layer:last-child [data-fa=pickKind]').count() else '?')
-        if i == 6: got[-1] = got[-1] if 'on' in (pg.get_attribute('.layer:last-child [data-seg=ek] [data-v=credit]', 'class') or '') else 'not on credit'
-        pg.click('.layer:last-child .xbtn')
-    ok(got == want, tag + ': every Quick Entry tile opens the entry form on its own type ("Buy on Credit" = an expense with the বাকি box ticked)')
+        pg.locator('.qs .q').nth(i).click(); pg.wait_for_timeout(50)
+        if want[i] == 'SETOFF':                  # nobody owes both ways yet: it says so, and opens nothing
+            got.append('SETOFF' if 'Nothing to set off' in pg.inner_text('#toast') and pg.locator('#layers .layer').count() == 0 else '?'); continue
+        if want[i] == 'SHOP':                    # the Shopping page (the last tile)
+            got.append('SHOP' if pg.text_content('#title') == 'Shopping List' and pg.locator('#layers .layer').count() == 0 else '?'); nav('dashboard'); continue
+        ty = typ_now() if pg.locator('.layer:last-child [data-fa=pickKind]').count() else '?'
+        if ty == 'gift': ty = 'gift:' + ''.join(k for k in ['sadaqah', 'gift', 'donation', 'zakat', 'other'] if on('gk', k))       # the kind that is chosen in the form
+        if i == 1: ty = ty if on('ek', 'paid') else 'not paid now'
+        if i == 2: ty = ty if on('ek', 'credit') else 'not on credit'
+        got.append(ty); pg.click('.layer:last-child .xbtn')
+    ok(got == want, tag + ': every Quick Entry tile opens what it says (Expense = paid now, Buy on Credit = on credit; each gift tile opens Gift & Donation on its kind; Set-off says nobody owes both ways; Shopping List opens Shopping)' + ('' if got == want else ' — got %s' % got))
+    # the order is the + button's, and every type it offers has a tile (so Quick Entry cannot fall behind the entry form again)
+    plus_types = pg.evaluate("import('./js/form.js').then(m => m.KINDS.flatMap(g => g.types.length ? g.types.map(t => t[0]) : ['shop']))")
+    keys = pg.evaluate("import('./js/pages.js').then(m => m.QENTRY.map(x => x[0]))"); kinds = pg.evaluate("import('./js/ledger.js').then(m => m.GIFT_KINDS.map(k => 'gift:' + k[0]))")
+    flat = [];
+    for k in keys:
+        k2 = 'gift' if k.startswith('gift:') else k
+        if k in ('credit', 'setoff') or (flat and flat[-1] == k2): continue
+        flat.append(k2)
+    ok(len(plus_types) == 24 and flat == plus_types, tag + ': the tiles follow the + button exactly: its 23 entry types in its order, then the Shopping List')
+    ok([k for k in keys if k.startswith('gift:')] == kinds and keys.index('credit') == keys.index('expense') + 1 and keys.index('setoff') == keys.index('add_receivable') + 1,
+       tag + ': Gift & Donation has a tile for each kind, in the order of the form; Buy on Credit follows Expense; Set-off closes the dues')
     pg.reload(); pg.wait_for_selector('#app:not([hidden])'); ok(pg.get_attribute('#qt-entry', 'aria-selected') == 'true' and len(tiles()) == 8, tag + ': the open tab is remembered after reopening')
     pg.click('#qt-pages'); ok(pg.get_attribute('#qt-pages', 'aria-selected') == 'true' and tiles()[0] == 'Accounts', tag + ': and back to Quick Pages')
     # --- build 24 · the + button: ten choices, in a decorated sheet; the Type box of the form opens the same sheet
@@ -371,7 +395,7 @@ def run(p, width, height, mobile):
     pg.click('[data-a=addUser]'); fill('name', 'Sumi'); fill('pin', '654321'); save(); ok('Sumi' in pg.inner_text('#main'), tag + ': a staff user with a 6-digit PIN is added'); shot('12-settings')
     # the Backup Center is closed until it is opened, and closed again every time Settings is opened
     ok(pg.locator('[data-a=bkFile]').count() == 0 and pg.get_attribute('[data-a=bkOpen]', 'aria-expanded') == 'false' and 'No automatic backup' in pg.inner_text('[data-a=bkOpen]'), tag + ': the Backup Center is collapsed, with one line that says how the book is backed up')
-    pg.click('[data-a=bkOpen]'); ok(pg.locator('.bkc .bki').count() == 3 and pg.is_visible('[data-a=bkFile]') and pg.is_visible('[data-a=bkRestoreFile]') and pg.is_visible('[data-a=csv]') and pg.get_attribute('[data-a=bkOpen]', 'aria-expanded') == 'true', tag + ': opened, it shows the backup tools'); noscroll('Settings with the Backup Center open'); shot('12c-backup-center')
+    pg.click('[data-a=bkOpen]'); ok(pg.locator('.bkc .bki').count() == 4 and pg.is_visible('[data-a=bkFile]') and pg.is_visible('[data-a=bkRestoreFile]') and pg.is_visible('.bkc [data-a=xlsx]') and pg.is_visible('[data-a=csv]') and pg.get_attribute('[data-a=bkOpen]', 'aria-expanded') == 'true', tag + ': opened, it shows the backup tools'); noscroll('Settings with the Backup Center open'); shot('12c-backup-center')
     nav('dashboard'); nav('settings'); ok(pg.locator('[data-a=bkFile]').count() == 0, tag + ': it is collapsed again when Settings is opened the next time'); pg.click('[data-a=bkOpen]')
     with pg.expect_download() as d: pg.click('[data-a=bkFile]')
     backup = d.value.path(); data = json.load(open(backup, encoding='utf-8'))
@@ -592,6 +616,12 @@ def run(p, width, height, mobile):
     pg.click('.layer:last-child [data-a=editEntry]'); pg.wait_for_timeout(120); ok(pg.inner_text('.layer:last-child h2') == 'Edit Set-off', tag + ': Edit changes its date and note (on all parts)'); pg.click('.layer:last-child .xbtn')
     pg.click('.layer:last-child [data-a=reverse]'); ok('All its parts' in pg.inner_text('.dlg p'), tag + ': Reverse says all its parts go together'); pg.click('.dlg [data-x="1"]'); pg.wait_for_timeout(150); pg.click('.layer:last-child .xbtn'); pg.fill('[data-i=fQ]', ''); pg.wait_for_timeout(80)
     ok(J("const o = L.owed(D().ppl['%s']); return [o.recv, o.pay, D().loan['%s'].status]" % (az['p'], az['dhar'])) == [1000, 1950, 'Active'], tag + ': reversed whole: he owes ৳1,000 and you owe ৳1,950 again')
+    # build 25 · the same set-off from the Dashboard: Quick Entry → Set-off (No Cash) lists who owes both ways
+    nav('dashboard'); pg.click('#qt-entry'); pg.click('.qs .qm'); pg.wait_for_timeout(250); pg.click('.qs .q:has-text("Set-off (No Cash)")'); pg.wait_for_timeout(150)
+    its = pg.locator('.layer:last-child .cl .it'); names = [x.split('\n')[0].strip() for x in its.all_inner_texts()]; mine = pg.locator('.layer:last-child .cl .it:has-text("Azad Vai")')
+    ok(pg.inner_text('.layer:last-child h2') == 'Set off with …' and names == sorted(names) and mine.count() == 1 and 'Owes you ৳1,000 · you owe ৳1,950' in mine.inner_text(), tag + ': Quick Entry → Set-off lists who owes both ways, by name, with both figures (%s)' % ', '.join(names)); shot('31a-quick-setoff')
+    mine.click(); pg.wait_for_timeout(150); ok(pg.inner_text('.layer:last-child h2') == 'Set off with Azad Vai' and alv('amount') == '1000' and pg.locator('#layers .layer').count() == 1, tag + ': picking him opens the set-off, the most (৳1,000) filled in')
+    pg.click('.layer:last-child .xbtn'); pg.click('#qt-pages'); pg.wait_for_timeout(60)
     nav('people'); pg.click('#main .row:has-text("Azad Vai") >> nth=0'); pg.wait_for_timeout(100); ok(pg.is_visible('.layer:last-child [data-a=setoff]'), tag + ': the person’s page has “Set off” too'); pg.click('.layer:last-child [data-a=setoff]'); pg.wait_for_timeout(150)
     ok(pg.inner_text('.layer:last-child h2') == 'Set off with Azad Vai' and alv('amount') == '1000', tag + ': it opens the same set-off'); save(); pg.wait_for_timeout(200)
     ok(num(pg.inner_text('.layer:last-child .two .k:nth-child(1) .v')) == 0 and num(pg.inner_text('.layer:last-child .two .k:nth-child(2) .v')) == 950 and pg.locator('.layer:last-child [data-a=setoff]').count() == 0, tag + ': saved from there: Receivable ৳0, Payable ৳950'); shot('31-after-setoff'); pg.click('.layer:last-child .xbtn')
@@ -758,7 +788,7 @@ def run(p, width, height, mobile):
        tag + ': ৳10,000 from two accounts = a ৳5,000 new loan from Cash (a loan comes whole from one account), and the ৳3,000 loan repayment + ৳2,000 expense from bKash — %s' % parts)
     # Gift & Donation
     a0 = allT(); open_add('Expense'); typ('gift'); pg.wait_for_timeout(80)
-    ok([o.strip() for o in pg.locator(L1 + '[data-seg=gk] button').all_inner_texts()] == ['Sadaqah', 'Gift', 'Donation', 'Zakat', 'Other'], tag + ': the type “Gift & Donation” has its kinds: Sadaqah, Gift, Donation, Zakat, Other')
+    ok([o.strip() for o in pg.locator(L1 + '[data-seg=gk] button').all_inner_texts()] == ['Sadaqah', 'Gift', 'Donation / Dan', 'Zakat', 'Other'], tag + ': the type “Gift & Donation” has its kinds: Sadaqah, Gift, Donation / Dan, Zakat, Other')
     pg.click(L1 + '[data-seg=gk] [data-v=zakat]'); fill('amount', '2500'); pick('acc', 'Cash'); pg.wait_for_timeout(60); ok('rebate' in pg.inner_text(L1 + '[data-f=gk] .hint'), tag + ': a Zakat: the form says it is an expense that the tax report offers for the rebate'); shot('43-form-gift'); save()
     a1 = allT(); g = J("const t = S.list('tx').filter(x => x.type === 'gift').pop(); return [t.gk, t.desc, t.amt]")
     ok(g == ['zakat', 'Zakat', -2500] and abs(a1['exp'] - a0['exp'] - 2500) < 0.01 and abs(a1['nw'] - a0['nw'] + 2500) < 0.01, tag + ': it is saved with its kind and counted as an expense')
@@ -777,24 +807,35 @@ def run(p, width, height, mobile):
     pg.click('#pk-Organization'); pg.wait_for_timeout(120); ok('QC Welfare Trust' in pan() and 'QC Traders Ltd' not in pan() and 'QC Many' not in pan(), tag + ': the Organization tab lists the organizations only')
     pg.click('#pk-Individual'); pg.wait_for_timeout(80)
 
-    # --- Refresh: the button at the top, and pulling the page down
-    nav('entries'); pg.evaluate("window.scrollTo(0, 0)"); before = pg.text_content('#title')
+    # --- Refresh: the button at the top, and pulling the page down. Build 27: a REAL refresh — the app is loaded again
+    # from the start, comes back on the page that was open, and does not ask the PIN again
+    def loaded_again(ms=6000):                 # the mark set in the old page is gone and the app is on screen again
+        for _ in range(ms // 100):
+            try:
+                if pg.evaluate("!window.__old && !!document.getElementById('app') && !document.getElementById('app').hidden && !!document.querySelector('#main > *')"): return True
+            except Exception: pass
+            pg.wait_for_timeout(100)
+        return False
+    nav('entries'); pg.evaluate("window.scrollTo(0, 0)"); before = pg.text_content('#title'); n_tx = J("return Object.keys(S.S.B.tx).length")
     ok(pg.get_attribute('#sync', 'aria-label') == 'Refresh', tag + ': the button at the top is named Refresh')
-    pg.click('#sync'); ok(pg.evaluate("document.getElementById('sync').classList.contains('rf')"), tag + ': tapping Refresh turns the arrows while it works')
-    pg.wait_for_timeout(900); ok(pg.text_content('#title') == before and 'Refreshed' in (pg.text_content('#toast') or '') and not pg.evaluate("document.getElementById('sync').classList.contains('rf')"), tag + ': it stays on the same page and says "Refreshed"')
+    pg.evaluate("window.__old = 1"); pg.click('#sync'); ok(pg.evaluate("document.getElementById('sync').classList.contains('rf')"), tag + ': tapping Refresh turns the arrows while it works')
+    ok(loaded_again(), tag + ': Refresh is a real refresh: the app is loaded again from the start')
+    ok(pg.text_content('#title') == before and 'Refreshed' in (pg.text_content('#toast') or '') and not pg.evaluate("document.getElementById('sync').classList.contains('rf')") and not pg.is_visible('#gate'), tag + ': it comes back on the same page, says "Refreshed", and does not ask the PIN')
+    ok(J("return Object.keys(S.S.B.tx).length") == n_tx and pg.evaluate("sessionStorage.getItem('dh_refresh')") is None, tag + ': the book is as it was (nothing lost), and the note for the reload is used up')
+    pg.go_back(); pg.wait_for_timeout(150); ok(pg.text_content('#title') == 'Dashboard', tag + ': Back from there goes to the Dashboard'); nav('entries')
     SW = """async ([x0, y0, x1, y1]) => { const el = document.elementFromPoint(x0, y0), mk = (x, y) => new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
       const fire = (type, x, y) => el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [mk(x, y)], changedTouches: [mk(x, y)] }));
       fire('touchstart', x0, y0); for (let i = 1; i <= 10; i++) { fire('touchmove', x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10); await new Promise(r => setTimeout(r, 10)); }
       const c = document.getElementById('ptr').className; fire('touchend', x1, y1); return c; }"""
     if mobile:
         pg.wait_for_timeout(1700); pg.evaluate("document.getElementById('toast').textContent = ''")
-        c = pg.evaluate(SW, [200, 300, 200, 520]); ok('go' in c, tag + ': pulling the page down shows the refresh mark, ready to let go'); pg.wait_for_timeout(900)
-        ok('Refreshed' in (pg.text_content('#toast') or '') and pg.evaluate("document.getElementById('ptr').className") == '', tag + ': letting go refreshes, and the mark goes away')
+        pg.evaluate("window.__old = 1"); c = pg.evaluate(SW, [200, 300, 200, 520]); ok('go' in c, tag + ': pulling the page down shows the refresh mark, ready to let go')
+        ok(loaded_again() and pg.text_content('#title') == before and 'Refreshed' in (pg.text_content('#toast') or '') and pg.evaluate("document.getElementById('ptr').className") == '', tag + ': letting go refreshes the same way: loaded again, same page, "Refreshed", the mark gone')
         pg.wait_for_timeout(1700); pg.evaluate("document.getElementById('toast').textContent = ''")
         c = pg.evaluate(SW, [200, 300, 200, 350]); pg.wait_for_timeout(500); ok('go' not in c and 'Refreshed' not in (pg.text_content('#toast') or ''), tag + ': a short pull does nothing')
         c = pg.evaluate(SW, [300, 300, 80, 320]); ok(c == '', tag + ': a sideways swipe is not a pull')
         open_add('Expense'); c = pg.evaluate(SW, [200, 200, 200, 420]); ok(c == '', tag + ': with a form open, pulling does not refresh'); pg.click('.layer:last-child .xbtn'); pg.wait_for_timeout(100)
-        ok(pg.evaluate("getComputedStyle(document.body).overscrollBehaviorY") == 'contain', tag + ': the browser\'s own pull-to-reload is off, so the app is not reloaded')
+        ok(pg.evaluate("getComputedStyle(document.body).overscrollBehaviorY") == 'contain', tag + ': the browser\'s own pull-to-reload is off (a short or accidental pull never reloads the app)')
 
     # --- Back button
     nav('people'); pg.go_back(); pg.wait_for_timeout(150); ok(pg.text_content('#title') != 'Debts & Credits', tag + ': Back leaves the page')

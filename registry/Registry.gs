@@ -15,7 +15,7 @@
 var REG = { MAX_FAILS_PER_HOUR: 10, KEY_PREFIX: 'DH' };
 var REG_COLS_ = ['LicenseId', 'KeyHash', 'Sub', 'Email', 'ActivatedAt', 'DatabaseId', 'Status', 'UpdatedAt'];
 
-function doGet() { return REG_json_({ ok: true, service: 'Daily Hishab Registry', version: '1.0' }); }
+function doGet() { return REG_json_({ ok: true, service: 'Daily Hishab Registry', version: '1.1' }); }
 function doPost(e) {
   var out;
   try { out = REG_handle_(JSON.parse(e.postData.contents)); }
@@ -110,6 +110,22 @@ function REG_handle_(req) {
   var id = REG_verify_(req && req.idToken);
   if (id.error) return { ok: false, error: id.error, code: 'IDENTITY' };
   if (action === 'lookup') return Object.assign({ ok: true }, REG_license_(id.sub));
+  if (action === 'mailme') {            // the monthly report: a short note to the signed-in person's OWN verified address, with the link
+    // Only ever to the caller's own address, only a link to a file in Google Drive, at most 3 a day for one account:
+    // this cannot be used to send anything to anybody else. No accounting data passes through here.
+    var link = String(req.link || ''), month = String(req.month || '').replace(/[^A-Za-z0-9 ]/g, '').slice(0, 30);
+    if (!/^https:\/\/(drive|docs)\.google\.com\/[A-Za-z0-9_\-\/]+$/.test(link)) return { ok: false, error: 'Not a Google Drive link', code: 'LINK' };
+    var mc = CacheService.getScriptCache(), mk = 'mailme|' + id.sub, sentToday = parseInt(mc.get(mk) || '0', 10) || 0;
+    if (sentToday >= 3) return { ok: false, error: 'Already sent today', code: 'LIMIT' };
+    if (!id.email) return { ok: false, error: 'No e-mail address', code: 'ADDRESS' };
+    try {
+      MailApp.sendEmail({ to: id.email, name: 'Daily Hishab', subject: 'Daily Hishab — monthly report' + (month ? ' for ' + month : ''),
+        body: 'Your monthly report' + (month ? ' for ' + month : '') + ' is ready.\n\nOpen it (Excel or Google Sheets), one tab for each part of the book and for each report:\n' + link +
+          '\n\nThe file is in your own Google Drive, in the folder "Daily Hishab Backups". It was made by the Daily Hishab app on your device; this note carries only the link.' });
+    } catch (e) { return { ok: false, error: 'The e-mail could not be sent: ' + e.message, code: 'MAIL' }; }
+    mc.put(mk, String(sentToday + 1), 21600);
+    return { ok: true, to: id.email };
+  }
   if (action === 'stamp') {
     var mine0 = REG_mine_(REG_rows_(), id.sub);
     if (!mine0) return { ok: false, error: 'No License Key is active for this Google account', code: 'NOT_ACTIVATED' };

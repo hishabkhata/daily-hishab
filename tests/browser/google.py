@@ -16,7 +16,7 @@ def ok(c, m):
 def num(s): return float(re.sub(r'[^\d.\-−]', '', s).replace('−', '-') or 0)
 
 # ------------------------------------------------------------------ the pretend Google
-G = {'files': {}, 'seq': 0, 'user': None, 'lic': {'DH-GOOD-KEY1-AAAA-BBBB': None}, 'expired': set(), 'calls': {'refresh': 0}}
+G = {'files': {}, 'seq': 0, 'user': None, 'lic': {'DH-GOOD-KEY1-AAAA-BBBB': None}, 'expired': set(), 'calls': {'refresh': 0}, 'mails': [], 'old_registry': False}
 CORS = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS'}
 sub_of = lambda email: 'sub-' + hashlib.md5(email.encode()).hexdigest()[:10]
 def reply(route, obj, status=200): route.fulfill(status=status, headers=dict(CORS, **{'Content-Type': 'application/json'}), body=json.dumps(obj))
@@ -43,6 +43,9 @@ def registry(route):
         G['lic'][k] = sub; return reply(route, {'ok': True, 'pro': True, 'licenseId': 'L1'})
     if a == 'stamp': return reply(route, {'ok': True, 'stamp': 'L1.' + r['bookId']}) if pro(sub) else reply(route, {'ok': False, 'error': 'not activated'})
     if a == 'lookup': return reply(route, {'ok': True, 'pro': pro(sub)})
+    if a == 'mailme' and not G['old_registry']:          # the Registry of build 29: a note to the caller's own address, with the link
+        if not re.match(r'^https://(drive|docs)\.google\.com/[A-Za-z0-9_\-/]+$', r.get('link', '')): return reply(route, {'ok': False, 'error': 'Not a Google Drive link'})
+        G['mails'].append({'via': 'registry', 'to': email, 'link': r['link'], 'month': r.get('month', '')}); return reply(route, {'ok': True, 'to': email})
     reply(route, {'ok': False, 'error': 'Unknown action'})
 def drive(route):
     rq = route.request; u = urllib.parse.urlparse(rq.url); q = urllib.parse.parse_qs(u.query); path = u.path
@@ -51,7 +54,8 @@ def drive(route):
     if not tok.startswith('AT:') or tok in G['expired']: return reply(route, {'error': {'message': 'Invalid Credentials'}}, 401)
     email = tok.split(':')[1]; sub = sub_of(email)
     can = lambda f: (f['owner'] == sub or email in f['perms'].values()) and not f.get('deleted')
-    meta = lambda f: {'id': f['id'], 'name': f['name'], 'md5Checksum': hashlib.md5(f['content'].encode()).hexdigest(), 'size': str(len(f['content'].encode())), 'modifiedTime': f['mtime'], 'createdTime': f['ctime'], 'trashed': False, 'ownedByMe': f['owner'] == sub, 'appProperties': f['props']}
+    raw_of = lambda f: f['bin'] if f.get('bin') is not None else f['content'].encode()
+    meta = lambda f: {'id': f['id'], 'name': f['name'], 'md5Checksum': hashlib.md5(raw_of(f)).hexdigest(), 'size': str(len(raw_of(f))), 'modifiedTime': f['mtime'], 'createdTime': f['ctime'], 'trashed': False, 'ownedByMe': f['owner'] == sub, 'appProperties': f['props']}
     now = lambda: time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
     def create(m, content=''):
         G['seq'] += 1; fid = 'file%04dxxxxxxxxxxxxxxxxxxxx' % G['seq']
@@ -74,16 +78,22 @@ def drive(route):
                 out.append(meta(f))
             out.sort(key=lambda x: x['createdTime'], reverse=True); return reply(route, {'files': out})
         if up:
-            body = rq.post_data or ''; bnd = re.search(r'boundary=(\S+)', rq.headers.get('content-type', '')).group(1); parts = body.split('--' + bnd)
-            mj = json.loads(parts[1].split('\r\n\r\n', 1)[1].strip()); content = parts[2].split('\r\n\r\n', 1)[1]; content = content[:-2] if content.endswith('\r\n') else content
-            return reply(route, meta(create(mj, content)))
+            body = rq.post_data_buffer or b''; bnd = re.search(r'boundary=(\S+)', rq.headers.get('content-type', '')).group(1); parts = body.split(('--' + bnd).encode())
+            mj = json.loads(parts[1].split(b'\r\n\r\n', 1)[1].strip().decode()); content = parts[2].split(b'\r\n\r\n', 1)[1]; content = content[:-2] if content.endswith(b'\r\n') else content
+            try: f = create(mj, content.decode('utf-8'))                       # a book or a backup: text
+            except UnicodeDecodeError: f = create(mj, ''); f['bin'] = content      # an Excel file: bytes
+            return reply(route, meta(f))
         return reply(route, meta(create(json.loads(rq.post_data or '{}'))))
     f = G['files'].get(fid)
     if not f or not can(f): return reply(route, {'error': {'message': 'File not found: ' + fid}}, 404)
     if sub_res == 'permissions':
-        if rq.method == 'POST': G['seq'] += 1; p = 'perm%d' % G['seq']; f['perms'][p] = json.loads(rq.post_data)['emailAddress'].lower(); return reply(route, {'id': p})
+        if rq.method == 'POST':
+            G['seq'] += 1; p = 'perm%d' % G['seq']; pj = json.loads(rq.post_data); f['perms'][p] = pj['emailAddress'].lower()
+            if q.get('sendNotificationEmail') == ['true']: G['mails'].append({'via': 'drive', 'to': pj['emailAddress'].lower(), 'file': fid, 'role': pj.get('role'), 'msg': q.get('emailMessage', [''])[0]})    # Google's own "shared with you" e-mail
+            return reply(route, {'id': p})
         f['perms'].pop(pid, None); return route.fulfill(status=204, headers=CORS)
     if rq.method == 'DELETE': f['deleted'] = True; return route.fulfill(status=204, headers=CORS)
+    if rq.method == 'PATCH' and not up: f['props'].update(json.loads(rq.post_data or '{}').get('appProperties', {})); return reply(route, meta(f))      # details of the file (a mark on it)
     if rq.method == 'PATCH': f['content'] = rq.post_data or ''; f['mtime'] = now(); return reply(route, meta(f))
     if q.get('alt') == ['media']: return route.fulfill(status=200, headers=dict(CORS, **{'Content-Type': 'application/json'}), body=f['content'])
     reply(route, meta(f))
@@ -108,7 +118,14 @@ def wait_synced(pg): pg.wait_for_selector('#syncT:text-is("Synced")', state='att
 def until(pg, cond, ms=8000):
     t = time.time()
     while not cond() and time.time() - t < ms / 1000: pg.wait_for_timeout(100)
-def sync(pg): pg.click('#sync'); pg.wait_for_timeout(250); wait_synced(pg)
+def sync(pg):                                  # Refresh: sync, then the app is loaded again — wait until it is back
+    pg.evaluate("window.__old = 1"); pg.click('#sync')
+    for _ in range(150):
+        try:
+            if pg.evaluate("!window.__old && !!document.getElementById('app') && !document.getElementById('app').hidden"): break
+        except Exception: pass
+        pg.wait_for_timeout(100)
+    wait_synced(pg)
 def add_expense(pg, amount, desc, mobile=True):
     pg.click('#tabs .plus' if mobile else '#top .hadd'); pg.click('.addm [data-g=expense]')      # build 24: + opens the ten choices
     pg.fill('.layer:last-child [data-k=amount]', str(amount)); pg.click('.layer:last-child [data-pk=acc] .dd'); pg.click('.layer:last-child [data-pk=acc] .it:has-text("Cash")')
@@ -119,6 +136,8 @@ def kpi(pg, label):                           # the Dashboard hides balances unt
     return num(pg.inner_text('.k:has(.l:text-is("%s")) .v' % label))
 books = lambda: [f for f in G['files'].values() if f['props'].get('dh') == 'book' and not f.get('deleted')]
 backups = lambda: [f for f in G['files'].values() if f['props'].get('dh') == 'backup' and not f.get('deleted')]
+reports = lambda: [f for f in G['files'].values() if f['props'].get('dh') == 'report' and not f.get('deleted')]
+kinds = lambda: sorted(f['props']['kind'] for f in backups())
 
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox'])
@@ -153,12 +172,12 @@ with sync_playwright() as p:
     add_expense(A, 50, 'Pan'); A.wait_for_timeout(1300); ok(A.is_hidden('#adFull'), 'Pro: no ad after an entry')
 
     print('== Backups in Google Drive ==')
-    ok(len(backups()) == 1 and backups()[0]['props']['kind'] == 'daily', 'the first sync of the day made an automatic backup'); folder = [f for f in G['files'].values() if f['props'].get('dh') == 'backups']
-    ok(len(folder) == 1 and backups()[0]['parents'] == [folder[0]['id']], 'it is in the folder "Daily Hishab Backups"')
-    more(A, 'Settings'); ok(A.locator('[data-a=bkNow]').count() == 0 and 'Daily automatic backup' in A.inner_text('[data-a=bkOpen]') and 'Last: today' in A.inner_text('[data-a=bkOpen]') and 'newest 30 kept' in A.inner_text('[data-a=bkOpen]'), 'the Backup Center is collapsed and says: once a day, last today, newest 30 kept')
+    ok(kinds() == ['daily', 'monthly', 'weekly'] and not reports(), 'the first sync of the day made the automatic backups: one daily, one weekly, one monthly (and no monthly report: the book has nothing from last month)'); folder = [f for f in G['files'].values() if f['props'].get('dh') == 'backups']
+    ok(len(folder) == 1 and all(f['parents'] == [folder[0]['id']] for f in backups()) and all(f['props']['day'] == time.strftime('%Y-%m-%d') and f['props']['month'] == time.strftime('%Y-%m') and re.match(r'^\d{4}-W\d\d$', f['props']['week']) for f in backups()), 'they are in the folder "Daily Hishab Backups", each marked with its day, week and month')
+    more(A, 'Settings'); ok(A.locator('[data-a=bkNow]').count() == 0 and 'Automatic backups: daily, weekly, monthly' in A.inner_text('[data-a=bkOpen]') and 'Last: today' in A.inner_text('[data-a=bkOpen]') and 'kept: 30 days, 10 weeks, 3 years' in A.inner_text('[data-a=bkOpen]'), 'the Backup Center is collapsed and says: daily, weekly, monthly — last today — kept 30 days, 10 weeks, 3 years')
     ok('a few seconds after' in A.inner_text('#main .card:has-text("Google Drive sync")'), 'the Google Drive card says every entry is saved a few seconds after it is made')
-    A.click('[data-a=bkOpen]'); ok(A.locator('.bkc .bki').count() == 5, 'opened, it has the Drive tools and the file tools'); shot(A, 'g05a-backup-center')
-    A.click('[data-a=bkNow]'); A.wait_for_selector('#toast :text("verified")'); ok(len(backups()) == 2, '"Back up now" saves and verifies a manual backup')
+    A.click('[data-a=bkOpen]'); ok(A.locator('.bkc .bki').count() == 7 and A.is_visible('.bkc [data-a=xlsx]') and A.is_visible('.bkc [data-a=repList]'), 'opened, it has the Drive tools (with Monthly reports) and the file tools (with Export everything to Excel)'); shot(A, 'g05a-backup-center')
+    A.click('[data-a=bkNow]'); A.wait_for_selector('#toast :text("verified")'); ok(kinds() == ['daily', 'manual', 'monthly', 'weekly'], '"Back up now" saves and verifies a manual backup')
     add_expense(A, 9000, 'Mistake'); A.click('#tabs [data-nav=dashboard]'); cash_wrong = kpi(A, 'Cash'); more(A, 'Settings'); A.click('[data-a=bkOpen]'); A.click('[data-a=bkList]'); A.wait_for_selector('[data-a=bkRestore]'); shot(A, 'g05-backups')
     A.click('[data-a=bkRestore] >> nth=0'); A.fill('.layer:last-child [data-k=w]', 'yes'); A.click('.layer:last-child [data-go]'); ok('RESTORE' in A.inner_text('.layer:last-child .ferr'), 'restore needs the word RESTORE typed')
     A.fill('.layer:last-child [data-k=w]', 'restore'); A.click('.layer:last-child [data-go]'); A.wait_for_selector('#toast :text("Restored")')
@@ -175,6 +194,24 @@ with sync_playwright() as p:
     daily = sorted(f['props']['day'] for f in backups() if f['props']['kind'] == 'daily')
     ok(len(daily) == 30 and daily[0] == '2026-01-02' and daily[-1] == time.strftime('%Y-%m-%d'), 'a new day: one new automatic backup, the newest 30 are kept and the oldest one is deleted')
     ok(len(backups()) == other + 30 and G['files']['old00xxxxxxxxxxxxxxxxxxxxxxx'].get('deleted'), 'manual and safety backups are not touched by that')
+
+    # weekly: one a week, the newest 10 kept · monthly: one a month, the newest 36 (3 years) kept
+    for f in backups():
+        if f['props']['kind'] in ('weekly', 'monthly'): f['deleted'] = True
+    today = datetime.date.today(); other = len(backups()); oid = lambda kind, i: (kind[:3] + '%02d' % i).ljust(27, 'x')
+    def old(kind, i, day, extra):
+        fid = oid(kind, i)
+        G['files'][fid] = {'id': fid, 'name': 'Daily Hishab backup — %s (%s).json' % (day, kind.title()), 'mime': 'application/json', 'props': dict({'dh': 'backup', 'kind': kind, 'book': bid, 'day': day}, **extra), 'parents': [fold], 'owner': sub_of('owner@gmail.com'), 'perms': {}, 'content': '{}', 'mtime': day + 'T10:00:00.000Z', 'ctime': day + 'T10:00:00.000Z'}
+    for i in range(10):
+        d = today - datetime.timedelta(weeks=10 - i); y, w, _ = d.isocalendar(); old('weekly', i, d.isoformat(), {'week': '%d-W%02d' % (y, w), 'month': d.isoformat()[:7]})
+    for i in range(36):
+        y, m = divmod(today.year * 12 + today.month - 1 - (36 - i), 12); old('monthly', i, '%d-%02d-01' % (y, m + 1), {'month': '%d-%02d' % (y, m + 1)})
+    A.evaluate("import('./js/store.js').then(s => s.setLocal('lastBackupDay', '2026-01-30'))"); A.wait_for_timeout(200); sync(A); until(A, lambda: sum(1 for f in backups() if f['props']['kind'] == 'monthly' and f['props']['month'] == today.isoformat()[:7]) == 1); A.wait_for_timeout(600)
+    wk = sorted(f['props']['week'] for f in backups() if f['props']['kind'] == 'weekly'); mo = sorted(f['props']['month'] for f in backups() if f['props']['kind'] == 'monthly'); y, w, _ = today.isocalendar()
+    ok(len(wk) == 10 and wk[-1] == '%d-W%02d' % (y, w) and G['files'][oid('weekly', 0)].get('deleted') and not G['files'][oid('weekly', 1)].get('deleted'), 'weekly: this week’s backup is added, the newest 10 weeks are kept and the oldest is deleted')
+    ok(len(mo) == 36 and mo[-1] == today.isoformat()[:7] and G['files'][oid('monthly', 0)].get('deleted') and not G['files'][oid('monthly', 1)].get('deleted'), 'monthly: this month’s backup is added, the newest 36 months (3 years) are kept and the oldest is deleted')
+    ok(len([f for f in backups() if f['props']['kind'] == 'daily']) == 30 and len(backups()) == other + 46, 'the daily, manual and safety backups are not touched by that (one kind never pushes out another)')
+    n_all = len(backups()); sync(A); A.wait_for_timeout(700); ok(len(backups()) == n_all, 'a second sync the same day makes no more backups')
 
     print('== Second device, same Google account ==')
     B = device(b, width=1280); sign_in(B, 'owner@gmail.com'); B.wait_for_selector('#gUnlock')
@@ -209,6 +246,35 @@ with sync_playwright() as p:
     F2 = device(b, {'ADS': {'FREE_APP_ONLY': True}}); sign_in(F2, 'free@gmail.com', URL + '?twa=secretword'); F2.wait_for_selector('#gPin'); F2.fill('#gPin', '11111'); F2.fill('#gPin2', '11111'); F2.click('[data-g=create]'); F2.wait_for_selector('#app:not([hidden])'); until(F2, lambda: len(books()) == 2)
     ok(F2.is_visible('#adz'), 'inside the Android app (start address with the app word) a Free book starts, with ads'); wait_synced(F2); ok(len(books()) == 2, 'and gets its own file in its own Drive')
     F.reload(); F.wait_for_selector('text=Use the Daily Hishab Android app'); ok(F.is_visible('text=Get it on Google Play') and F.is_visible('text=Upgrade to Pro'), 'the same Free account in a browser is sent to the Android app, with Upgrade to Pro offered'); shot(F, 'g09-use-app')
+    print('== The monthly Excel report, sent to every Admin ==')
+    A.click('#tabs [data-nav=dashboard]'); first = today.replace(day=1); lm_end = first - datetime.timedelta(days=1); lm = lm_end.isoformat()[:7]; lm_words = lm_end.strftime('%B %Y')
+    ok(not reports() and not G['mails'], 'so far no report was made and nobody was e-mailed (the book had nothing from last month)')
+    A.evaluate('''async (d) => { const A = await import('./js/actions.js'), S = await import('./js/store.js'), cash = S.list('acc').find(a => a.name === 'Cash').id, food = S.list('cat').find(c => c.name === 'Food' && !c.parent).id;
+        A.addEntry({ type: 'expense', date: d, amount: 4321, acc: cash, cat: food, desc: 'Last month lunch' });
+        S.put('usr', { id: 'UADM2', name: 'Second Admin', role: 'Admin', st: 'Active', email: 'Admin2@Gmail.com' }); S.put('usr', { id: 'UADM3', name: 'Removed Admin', role: 'Admin', st: 'Removed', email: 'gone@gmail.com' });
+        S.setLocal('lastBackupDay', '2026-01-30'); await S.flush(); }''', lm + '-15')
+    sync(A); until(A, lambda: len(G['mails']) >= 2); A.wait_for_timeout(500)
+    R = reports(); ok(len(R) == 1 and R[0]['props']['month'] == lm and R[0]['name'] == 'Daily Hishab report — %s (%s).xlsx' % (lm, lm_words) and R[0]['parents'] == [fold] and (R[0].get('bin') or b'')[:2] == b'PK', 'at the first sync of the month the report of the month that ended (%s) is saved as an Excel file in the backups folder' % lm_words)
+    import io, openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(R[0]['bin'])); S_ = {r[0].value: r[1].value for r in wb['Summary'].iter_rows() if r[0].value is not None and len(r) > 1}; exp = {str(r[0].value): r[1].value for r in wb['Expense Report'].iter_rows() if r[0].value is not None and len(r) > 1}
+    ok(len(wb.sheetnames) >= 23 and S_['Exported by'] == 'Automatic monthly report' and lm_end.strftime('%-d %b %Y') in S_['Period of the reports'] and exp.get('Total expense') == 4321, 'it is the full export for that month: every tab, the period %s, and the month’s expense of ৳4,321 in the Expense report' % S_['Period of the reports'])
+    dm = [m for m in G['mails'] if m['via'] == 'drive']; rm = [m for m in G['mails'] if m['via'] == 'registry']
+    ok(len(dm) == 1 and dm[0]['to'] == 'admin2@gmail.com' and dm[0]['file'] == R[0]['id'] and dm[0]['role'] == 'reader' and lm_words in dm[0]['msg'], 'the other Admin gets Google’s “shared with you” e-mail for the file, to read (not the Accountant, not a removed Admin)')
+    ok(len(rm) == 1 and rm[0]['to'] == 'owner@gmail.com' and rm[0]['link'] == 'https://drive.google.com/file/d/%s/view' % R[0]['id'] and rm[0]['month'] == lm_words, 'the owner gets a note at the owner’s own address, with the link to the file')
+    ok('admin2@gmail.com' in R[0]['perms'].values() and not any('admin2' in v for f in books() for v in f['perms'].values()), 'only the report is shared with that Admin — the sharing of the book itself is not changed by it')
+    more(A, 'Settings'); A.click('[data-a=bkOpen]'); t = A.inner_text('.bkc [data-a=repList]'); ok('Last: ' + lm_words in t and 'e-mailed to 2 admins' in t, 'the Backup Center says: last report %s, e-mailed to 2 admins' % lm_words)
+    A.click('.bkc [data-a=repList]'); A.wait_for_selector('.layer:last-child a.btn'); t = A.inner_text('.layer:last-child')
+    ok(lm_words in t and 'a note was sent to you' in t and 'admin2@gmail.com' in t and A.get_attribute('.layer:last-child a.btn', 'href') == 'https://drive.google.com/file/d/%s/view' % R[0]['id'], '“Monthly reports” lists it with a link that opens it in Drive, and says who it was sent to'); shot(A, 'g05b-monthly-reports')
+    A.click('.layer:last-child .xbtn'); n_m = len(G['mails']); A.evaluate("import('./js/store.js').then(s => s.setLocal('lastBackupDay', '2026-01-30'))"); A.wait_for_timeout(200); sync(A); A.wait_for_timeout(900)
+    ok(len(reports()) == 1 and len(G['mails']) == n_m and reports()[0]['props'].get('sent') == today.isoformat(), 'the same month is not made or sent a second time (the file is marked as sent)')
+    B.wait_for_selector('#gUnlock'); B.fill('#gUnlock', '12345'); B.wait_for_selector('#app:not([hidden])'); wait_synced(B); B.evaluate("import('./js/store.js').then(s => s.setLocal('lastBackupDay', '2026-01-30'))"); B.wait_for_timeout(200); sync(B)
+    until(B, lambda: B.evaluate("import('./js/store.js').then(s => !!s.local('lastReport'))")); B.wait_for_timeout(300)
+    ok(len(reports()) == 1 and len(G['mails']) == n_m and B.evaluate("import('./js/store.js').then(s => (s.local('lastReport') || {}).other === true)"), 'the owner’s second device finds the report already sent and does not send it again')
+    # an older Registry (no "mailme"): the report is still made and shared; the app says the owner got no e-mail
+    G['old_registry'] = True; more(A, 'Settings'); A.click('[data-a=bkOpen]'); A.click('.bkc [data-a=repList]'); A.wait_for_selector('.layer:last-child [data-a=repNow]'); A.click('.layer:last-child [data-a=repNow]'); A.wait_for_selector('#toast :text("Report saved")')
+    until(A, lambda: 'no e-mail to you' in A.inner_text('.layer:last-child')); ok(len(reports()) == 1 and 'no e-mail to you' in A.inner_text('.layer:last-child') and len([m for m in G['mails'] if m['via'] == 'drive']) == 2 and len([m for m in G['mails'] if m['via'] == 'registry']) == 1, 'with an older Registry the report is still there and sent to the other Admin; the app says no e-mail went to the owner')
+    G['old_registry'] = False; A.click('.layer:last-child .xbtn')
+
     b.close()
 bad = [e for e in errs if 'favicon' not in e and 'Failed to load resource' not in e]
 ok(not bad, 'no errors in the browser console' + (': ' + ' | '.join(bad[:4]) if bad else ''))

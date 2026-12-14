@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 
-const sheets = {}, props = {}, cache = {}, fetched = [];
+const sheets = {}, props = {}, cache = {}, fetched = [], mails = [];
 function Sheet(name) { this.name = name; this.d = []; }
 Sheet.prototype = { getDataRange() { return range(this, 1, 1, Math.max(1, this.d.length), Math.max(1, ...this.d.map(r => r.length), 1)); }, getRange(r, c, nr, nc) { return range(this, r, c, nr || 1, nc || 1); }, getLastRow() { return this.d.length; }, setFrozenRows() {} };
 const range = (sh, r, c, nr, nc) => ({ getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => (sh.d[r - 1 + i] && sh.d[r - 1 + i][c - 1 + j] !== undefined ? sh.d[r - 1 + i][c - 1 + j] : ''))),
@@ -22,6 +22,7 @@ const ctx = {
   LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
   ContentService: { createTextOutput: t => ({ setMimeType() { return this; }, text: t }), MimeType: { JSON: 'json' } },
   Logger: { log() {} },
+  MailApp: { sendEmail(m) { if (m.to === 'full@gmail.com') throw new Error('Service invoked too many times for one day: email.'); mails.push(m); } },
   Utilities: { DigestAlgorithm: { SHA_256: 1 }, Charset: { UTF_8: 1 }, getUuid: () => crypto.randomUUID(), formatDate: () => '261207',
     computeDigest: (a, s) => [...crypto.createHash('sha256').update(String(s), 'utf8').digest()].map(x => (x > 127 ? x - 256 : x)),
     base64Encode: b => Buffer.from(b.map(x => (x < 0 ? x + 256 : x))).toString('base64'), base64EncodeWebSafe: b => Buffer.from(b.map(x => (x < 0 ? x + 256 : x))).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
@@ -90,4 +91,23 @@ test('bad requests get a plain answer, never a crash', () => {
   assert.equal(JSON.parse(ctx.doPost({ postData: { contents: 'not json' } }).text).code, 'BAD_REQUEST');
   assert.equal(post({ action: 'nonsense', idToken: idA }).code, 'BAD_ACTION'); assert.equal(post({ action: 'activate' }).code, 'IDENTITY');
   assert.equal(JSON.parse(ctx.doGet().text).ok, true);
+});
+
+test('the monthly report note ("mailme"): only to the caller\'s own verified address, only a Drive link, at most 3 a day', () => {
+  const link = 'https://drive.google.com/file/d/1AbC_d-EfG/view';
+  const r = post({ action: 'mailme', idToken: idA, link, month: 'November 2026', to: 'victim@example.com', subject: 'Buy now', body: 'spam' });
+  assert.deepEqual(r, { ok: true, to: 'a@gmail.com' }); assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, 'a@gmail.com', 'an address in the request is ignored: the note goes to the verified account'); assert.equal(mails[0].subject, 'Daily Hishab — monthly report for November 2026');
+  assert.ok(mails[0].body.includes(link) && !mails[0].body.includes('spam') && !mails[0].subject.includes('Buy'), 'the words are the Registry\'s own; only the link and the month come from the app');
+  // no identity, a forged identity, or a link that is not Google Drive: nothing is sent
+  assert.equal(post({ action: 'mailme', link }).code, 'IDENTITY'); assert.equal(post({ action: 'mailme', idToken: jwt({ sub: '111', email: 'a@gmail.com', aud: 'CLIENT', forged: true }), link }).code, 'IDENTITY');
+  ['https://evil.example.com/x', 'http://drive.google.com/file/d/1/view', 'https://drive.google.com.evil.com/a', 'https://drive.google.com/file/d/1/view?x=<script>', 'javascript:alert(1)', ''].forEach(bad => assert.equal(post({ action: 'mailme', idToken: idA, link: bad }).code, 'LINK', bad));
+  assert.equal(post({ action: 'mailme', idToken: idA, link, month: 'Nov <b>2026</b>\nBcc: x@y.z' }).ok, true); assert.equal(mails[1].subject, 'Daily Hishab — monthly report for Nov b2026bBcc xyz', 'the month is letters, digits and spaces only');
+  assert.equal(mails.length, 2);
+  // at most 3 a day for one account; another account is not held back by that
+  assert.equal(post({ action: 'mailme', idToken: idA, link }).ok, true); assert.equal(post({ action: 'mailme', idToken: idA, link }).code, 'LIMIT'); assert.equal(mails.length, 3);
+  assert.equal(post({ action: 'mailme', idToken: idB, link }).to, 'b@gmail.com'); assert.equal(mails.length, 4);
+  // Google refuses the e-mail (the day's quota is used up): a plain answer, and it does not count against the account
+  const full = jwt({ sub: '333', email: 'full@gmail.com', aud: 'CLIENT' }), f = post({ action: 'mailme', idToken: full, link }); assert.equal(f.ok, false); assert.equal(f.code, 'MAIL'); assert.equal(post({ action: 'mailme', idToken: full, link }).code, 'MAIL');
+  assert.equal(JSON.parse(ctx.doGet().text).version, '1.1');
 });
