@@ -237,7 +237,8 @@ pages.tax = { title: 'Income Tax', gate: go => ads.gate('tax', go), render() {
 } };
 inputs.taxFY = el => { taxY = +el.value; render(); };
 inputs.taxProf = el => { const k = el.dataset.key; saveTaxSet({ [k]: k === 'disabled' ? el.checked : k === 'age' ? parseInt(el.value, 10) || 30 : el.value }); };
-inputs.taxEx = el => { const T = taxSet(), e = Object.assign({}, T.exemptions); if (el.checked) delete e[el.dataset.key]; else e[el.dataset.key] = true; saveTaxSet({ exemptions: e }); };
+inputs.taxEx = el => { const T = taxSet(), e = Object.assign({}, T.exemptions); if (el.dataset.key === 'Interest Received') delete e['FDR Interest'];      /* its name until build 30 */
+  if (el.checked) delete e[el.dataset.key]; else e[el.dataset.key] = true; saveTaxSet({ exemptions: e }); };
 inputs.taxInv = el => { const T = taxSet(), m = Object.assign({}, T.manualInv); m[taxY || curFYStart()] = parseAmount(el.value); saveTaxSet({ manualInv: m }); };
 acts.taxAssign = el => { const p = $('#un-' + CSS.escape(el.dataset.id)).value; if (!p) { toast('Choose the project first', true); return; } const r = A.setProject(el.dataset.id, p); toast(r.error || 'Assigned to ' + nm('prj', p) + ' ✓', !!r.error); };
 // ---- the step-by-step report: it follows the return form line by line; print it (or save as PDF), or download it as a file

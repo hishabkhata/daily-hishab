@@ -2,7 +2,7 @@
 import { S, get, list, getD } from './store.js';
 import * as A from './actions.js';
 import { pages, acts, inputs, h, sheet, ask, menu, form, toast, render, kpi, kv, breakdown, periodBar, range, paged, pref, setPref, showPage, view, choose, ic, ico, avatar, greeting, hue, bcard } from './ui.js';
-import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, standing, owed, personStatement, srcLabel, savingGain, typeOf, giftKind } from './ledger.js';
+import { balances, periodSummary, incomeRows, expenseRows, projectProfits, accMoves, accCur, symOf, rateOf, typeLabel, isLive, INCOME_TYPES, standing, owed, personStatement, srcLabel, savingGain, giftKind, isHeld, isRelease } from './ledger.js';
 import { cardOverview, EMI_MONTHS, installment } from './cards.js';
 import { num, r2, money, units, today, niceDate, shortDate, byDateDesc, byDateAsc, lc, MAIN } from './util.js';
 import { openEntry, accountForm, personForm, prjOpts, setoffForm, goShop } from './form.js';
@@ -32,10 +32,10 @@ export function amountHtml(t) {
 // Right, in its own panel (green for money in, red for money out): the amount and the date.
 // shown = the part that is counted on this page, when it is not the whole entry (inc: it is income, shown green)
 export function txRow(t, shown, inc) {
-  const B = S.B, cat = nm('cat', t.cat), what = (t.type === 'gift' ? typeOf(t) + (cat ? ' · ' : '') : '') + (cat ? cat + (t.sub ? ' › ' + nm('cat', t.sub) : '') : t.type === 'gift' ? '' : typeLabel(t.type)), byCard = !!(t.acc && B.acc[t.acc] && B.acc[t.acc].type === 'cc');
+  const B = S.B, cat = nm('cat', t.cat), what = (t.type === 'gift' ? giftKind(t) + ' (' + typeLabel('gift') + ')' + (cat ? ' · ' : '') : '') + (cat ? cat + (t.sub ? ' › ' + nm('cat', t.sub) : '') : t.type === 'gift' ? '' : typeLabel(t.type)), byCard = !!(t.acc && B.acc[t.acc] && B.acc[t.acc].type === 'cc');
   const where = t.type === 'transfer' ? h(nm('acc', t.acc) + ' → ' + nm('acc', t.to)) : [t.acc ? (byCard ? ic('card', 12, 2) : '') + h(nm('acc', t.acc)) : '', t.person ? h(nm('ppl', t.person)) : '', t.inv ? h(nm('inv', t.inv)) : ''].filter(Boolean).join(' · ');
   const due = t.type === 'credit_purchase' ? r2(Math.abs(t.amt) - num(t.paid)) : 0, icon = ICON[t.type] || ['book', 'n'];
-  const flags = (t.st === 'R' ? '<span class="tag rd">Reversed</span>' : '') + (t.edited ? '<span class="tag bl">Edited</span>' : '') + (t.so ? '<span class="tag">Set-off · no cash</span>' : '') + (due > 0 ? '<span class="tag o">বাকি ' + money(due) + '</span>' : '') + (t.prj ? '<span class="tag">' + ic('folder', 11, 2) + h(nm('prj', t.prj)) + '</span>' : '');
+  const flags = (t.st === 'R' ? '<span class="tag rd">Reversed</span>' : '') + (t.edited ? '<span class="tag bl">Edited</span>' : '') + (t.so ? '<span class="tag">Set-off · no cash</span>' : '') + (isHeld(t) ? '<span class="tag o">Kept as payable</span>' : isRelease(t) ? '<span class="tag">From interest payable</span>' : '') + (due > 0 ? '<span class="tag o">বাকি ' + money(due) + '</span>' : '') + (t.prj ? '<span class="tag">' + ic('folder', 11, 2) + h(nm('prj', t.prj)) + '</span>' : '');
   const date = shortDate(t.date) + (t.date.slice(0, 4) !== today().slice(0, 4) ? ' ' + t.date.slice(0, 4) : '');
   const tone = shown !== undefined ? (inc ? ' t-in' : ' t-out') : t.type === 'transfer' || t.type === 'settlement' ? '' : num(t.amt) >= 0 ? ' t-in' : ' t-out';
   return '<button class="row tx' + tone + (t.st === 'R' ? ' rev' : '') + '" ' + (t.syn ? 'data-a="editInv" data-id="' + h(t.inv) : 'data-a="tx" data-id="' + h(t.id)) + '">' + ico(icon[0], icon[1]) + '<div class="m"><div class="t">' + h(t.desc || typeLabel(t.type)) + '</div><div class="d">' + h(what) + (where ? ' · ' + where : '') + '</div>' + (flags ? '<div class="x">' + flags + '</div>' : '') + '</div>' +
@@ -55,6 +55,8 @@ acts.tx = el => {
     if (t.st === 'R') x += '<div class="note r">Reversed' + (t.revAt ? ' on ' + niceDate(t.revAt.slice(0, 10)) : '') + (t.revBy ? ' by ' + h(t.revBy) : '') + '. It is not counted anywhere.</div>';
     x += '<div class="card">' + kv('Description', h(t.desc || '—'));
     if (t.type === 'gift') x += kv('Kind', h(giftKind(t)));
+    if (isHeld(t)) x += kv('Counted as', 'A payable — <b>Interest to give away</b>, not income');
+    if (isRelease(t)) x += kv('Paid from', 'The interest kept as payable — not an expense');
     if (t.cat) x += kv('Category', h(nm('cat', t.cat) + (t.sub ? ' › ' + nm('cat', t.sub) : '')));
     if (t.type === 'transfer') x += kv('From', h(nm('acc', t.acc))) + kv('To', h(nm('acc', t.to))) + (t.rate ? kv('Rate', MAIN.sym + t.rate) + kv('Arrived', units(t.recv, symOf(B, accCur(B, t.to)).trim())) : '');
     else if (t.acc) x += kv('Account', h(nm('acc', t.acc)));

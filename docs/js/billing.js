@@ -15,12 +15,15 @@ import { plan, ensureStamp } from './account.js';
 
 const CFG = () => globalThis.DH_CONFIG || {}, STORE = 'https://play.google.com/billing';
 export const sku = () => String(CFG().PLAY_PRODUCT_ID || '').trim();
-let svc = null;
+let svc = null, dead = false;
+// Google Play is asked through the browser. If it does not answer — an old Chrome, a phone without Play services — the app goes on without it.
+const within = (p, ms) => Promise.race([p, new Promise(res => setTimeout(() => res(undefined), ms))]);
 // Google Play's service — null wherever the app was not opened by the Android app (or it was built without Play Billing)
 export async function service() {
   if (svc) return svc;
-  if (!sku() || typeof window === 'undefined' || !('getDigitalGoodsService' in window) || !('PaymentRequest' in window)) return null;
-  try { svc = await window.getDigitalGoodsService(STORE); } catch (e) { svc = null; }
+  if (dead || !sku() || typeof window === 'undefined' || !('getDigitalGoodsService' in window) || !('PaymentRequest' in window)) return null;
+  try { const r = await within(window.getDigitalGoodsService(STORE), 4000); if (r === undefined) dead = true;       // no answer: not asked again in this visit
+    svc = r || null; } catch (e) { svc = null; }
   if (svc) { try { localStorage.setItem('dh_inapp', '1'); } catch (e) { /* private mode */ } }     // it exists only inside the Android app
   return svc;
 }
@@ -28,7 +31,7 @@ export async function service() {
 export async function product() {
   const s = await service(); if (!s) return null;
   try {
-    const it = (await s.getDetails([sku()]))[0]; if (!it) return null;
+    const it = ((await within(s.getDetails([sku()]), 4000)) || [])[0]; if (!it) return null;
     let price = '';
     const fmt = disp => new Intl.NumberFormat(navigator.language || 'en', { style: 'currency', currency: it.price.currency, currencyDisplay: disp }).format(it.price.value);
     try { price = fmt('narrowSymbol'); } catch (e) { try { price = fmt('symbol'); } catch (e2) { price = it.price ? it.price.value + ' ' + it.price.currency : ''; } }     // ৳499.00
@@ -53,8 +56,10 @@ async function claim(token) {
 // Purchases the phone's Play account already has — after a reinstall, on a new phone, or one that could not be confirmed
 // when it was made — are claimed for the signed-in Google account. → { ok } | { ok:false, error, pending }
 export async function restore() {
-  const s = await service(); if (!s || !sync.account() || sync.isMember()) return { ok: false };
-  let owned = []; try { owned = (await s.listPurchases()) || []; } catch (e) { owned = []; }
+  if (!sync.account() || sync.isMember()) return { ok: false };
+  // a purchase that is still waiting to be confirmed needs no Google Play to be claimed: its token is kept on the device
+  const s = await service(); if (!s && !local('playTodo')) return { ok: false };
+  let owned = []; if (s) { try { owned = (await within(s.listPurchases(), 6000)) || []; } catch (e) { owned = []; } }
   const todo = local('playTodo'), tokens = owned.filter(p => p.itemId === sku()).map(p => p.purchaseToken);
   if (todo && tokens.indexOf(todo) < 0) tokens.push(todo);
   let last = { ok: false };

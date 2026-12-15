@@ -30,7 +30,9 @@ export function taxCalc(B, D, T, y) {
   const R = fyRange(y), N = taxNet(B, D, R.from, R.to), ex = T.exemptions || {}, hd = T.heads || {}, rows = [], catName = id => (id && B.cat[id] && !B.cat[id].d && B.cat[id].name) || '';
   Object.keys(N.cats).forEach(c => { const x = N.cats[c]; if (x.inc || x.chg) rows.push({ key: c, name: c, project: false, inc: x.inc, cost: 0, chg: x.chg }); });
   Object.keys(N.projects).forEach(p => { const x = N.projects[p]; rows.push({ key: 'project:' + p, name: p, project: true, inc: x.inc, cost: x.cost, chg: x.chg }); });
-  rows.forEach(x => { x.net = x.inc - x.cost - x.chg; x.on = ex[x.key] !== true; x.head = HEADS.some(h => h[0] === hd[x.key]) ? hd[x.key] : guessHead(x); });
+  // the settings are kept by the name of the source. Until build 30 interest was named "FDR Interest": what was chosen under that name still holds
+  const was = (o, k) => (o[k] !== undefined ? o[k] : k === 'Interest Received' ? o['FDR Interest'] : undefined);
+  rows.forEach(x => { x.net = x.inc - x.cost - x.chg; x.on = was(ex, x.key) !== true; x.head = HEADS.some(h => h[0] === was(hd, x.key)) ? was(hd, x.key) : guessHead(x); });
   rows.sort((a, b) => b.inc - a.inc);
   let gross = 0, tInc = 0, tCost = 0, tChg = 0;
   rows.forEach(x => { if (x.on) { gross += Math.max(0, x.net); tInc += x.inc; tCost += x.cost; tChg += x.chg; } });

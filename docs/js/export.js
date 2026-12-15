@@ -45,7 +45,7 @@ export function dataSheets(B, D, o) {
 
   // ---- Deposits & FDR
   const sav = kind => all(kind).sort(byName).map(s => { const d = D[kind][s.id] || { principal: num(s.principal), status: s.st || 'Active' };
-    return [s.name, kind === 'fdr' ? 'FDR' : 'Deposit (DPS / savings)', s.bank || '', M(d.principal), s.rate ? num(s.rate) : '', Dt(s.opened), Dt(s.maturity), kind === 'fdr' ? M(d.interest) : '', d.status]; });
+    return [s.name, kind === 'fdr' ? 'FDR' : 'Deposit (DPS / savings)', s.bank || '', M(d.principal), s.rate ? num(s.rate) : '', Dt(s.opened), Dt(s.maturity), kind === 'fdr' || d.interest ? M(d.interest || 0) : '', d.status]; });
   sheets.push({ name: 'Deposits & FDR', freeze: 1, filter: true, rows: [['Name', 'Kind', 'Bank', 'Principal (' + cur + ')', 'Rate % a year', 'Opened', 'Maturity', 'Interest received', 'Status'].map(H)].concat(sav('dep'), sav('fdr')) });
 
   // ---- Investments

@@ -251,6 +251,12 @@ export function saveEntry(d) {
 export function saveParts(parts) {
   parts = (parts || []).filter(Boolean); if (!parts.length) return err('Nothing to save');
   const built = []; for (const d of parts) { const b = build(d); if (b.error) return b; built.push(b); }
+  // each part was checked against the book as it is now. Together they must not take more than there is: two repayments of the
+  // same loan (a split), or one gift from the interest kept as payable that is paid from two accounts
+  if (built.length > 1) { const D = getD(), rep = {}; let rel = 0;
+    built.forEach(b => { const t = b.t, a = Math.abs(num(t.amt)); if ((t.type === 'loan_repay_paid' || t.type === 'loan_repay_received') && t.link) rep[t.link] = r2((rep[t.link] || 0) + a); if (isRelease(t)) rel = r2(rel + a); });
+    for (const id in rep) { const l = get('loan', id), left = r2(num(l.amount) - D.loan[id].paid); if (rep[id] > left + 0.005) return err('Together the parts repay ' + rep[id] + ' of “' + l.name + '” — only ' + left + ' is left of that loan'); }
+    if (rel > D.intPay + 0.005) return err('Together the parts give away ' + rel + ' — only ' + D.intPay + ' of interest is kept as payable'); }
   const grp = built.length > 1 ? uid('G') : undefined;
   return batch(() => ok({ grp, ids: built.map(b => commit(b, { row: Object.assign(b.t.type === 'transfer' ? { id: uid('TRF') } : {}, { grp }) }).row.id) }));
 }
