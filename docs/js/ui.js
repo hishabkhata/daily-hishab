@@ -201,7 +201,7 @@ document.addEventListener('mousedown', e => { if (openPk && !openPk.box.contains
 const val = (f, v) => (typeof f === 'function' ? f(v) : f);
 const optHtml = (opts, cur) => opts.map(o => (o.group ? '<optgroup label="' + h(o.group) + '">' + optHtml(o.items, cur) + '</optgroup>' : '<option value="' + h(o[0]) + '"' + (String(o[0]) === String(cur == null ? '' : cur) ? ' selected' : '') + '>' + h(o[1]) + '</option>')).join('');
 export function form(cfg) {
-  const v = cfg.values || {}, fields = cfg.fields, byK = {}; fields.forEach(f => { byK[f.k] = f; });
+  const v = cfg.values || {}, fields = cfg.fields, byK = {}; fields.forEach(f => { byK[f.k] = f; if (f.side) byK[f.side.k] = { k: f.side.k, type: 'select', sideOf: f.k }; });
   const ctl = f => {
     const k = h(f.k), ph = f.ph ? ' placeholder="' + h(f.ph) + '"' : '';
     switch (f.type) {
@@ -219,7 +219,9 @@ export function form(cfg) {
   // f.half: true, or a function of the values · f.cls: a class for the field's box ('big' = the amount)
   // f.col (1 | 2): a half-width field kept in the left or the right column · f.dis(v): a tick box that cannot be changed now
   // f.btn { fa, text: '+' | '×', label, show(v) }: a small button at the right of the control (it calls cfg.acts[fa]) — "+" adds a line, "×" removes one
-  const ctlB = f => (f.btn ? '<div class="fr">' + ctl(f) + '<button type="button" class="fb' + (f.btn.text === '×' ? ' x' : '') + '" data-fa="' + h(f.btn.fa) + '" aria-label="' + h(f.btn.label) + '" title="' + h(f.btn.label) + '">' + h(f.btn.text) + '</button></div>' : ctl(f));
+  // f.side { k, opts, label, show(v) }: a small dropdown at the right of the control, with a value of its own (v[side.k]) — the currency beside the amount
+  const ctlB = f => (f.btn || f.side ? '<div class="fr">' + ctl(f) + (f.side ? '<select class="in fsd" data-k="' + h(f.side.k) + '" aria-label="' + h(f.side.label || '') + '" title="' + h(f.side.label || '') + '"></select>' : '') +
+    (f.btn ? '<button type="button" class="fb' + (f.btn.text === '×' ? ' x' : '') + '" data-fa="' + h(f.btn.fa) + '" aria-label="' + h(f.btn.label) + '" title="' + h(f.btn.label) + '">' + h(f.btn.text) + '</button>' : '') + '</div>' : ctl(f));
   // f.grp: fields that follow each other with the same grp sit together in one tinted panel (what a tick box, or a "+", opened);
   // the panel is not shown while none of its fields is
   const one = f => '<div class="f' + (f.half === true ? ' h' : '') + (f.col ? ' c' + f.col : '') + (f.cls ? ' ' + f.cls : '') + '" data-f="' + h(f.k) + '">' + (f.type === 'check' || f.type === 'html' || !f.label ? '' : '<label></label>') + ctlB(f) + '<div class="hint" hidden></div></div>';
@@ -244,10 +246,15 @@ export function form(cfg) {
       if (f.type === 'check' && typeof f.text === 'function') $('.chk span', w).textContent = f.text(v);
       if (f.type === 'check' && f.dis) { const off = !!f.dis(v); $('input', w).disabled = off; $('.chk', w).classList.toggle('off', off); }
       if (f.btn) $('.fb', w).hidden = !!(f.btn.show && !f.btn.show(v));
+      if (f.side) { const el = $('.fsd', w), on = !f.side.show || f.side.show(v), sk = f.side.k; el.hidden = !on; if (on) { const o = val(f.side.opts, v), s = JSON.stringify(o) + '|' + v[sk]; if (sig[sk] !== s) { sig[sk] = s; el.innerHTML = optHtml(o, v[sk]); } } }
       if (typeof f.half === 'function') w.classList.toggle('h', !!f.half(v));
       const hint = $('.hint', w), ht = f.hint ? f.hint(v) : ''; hint.hidden = !ht; if (ht) hint.innerHTML = ht;
       if (f.type === 'select') { const o = val(f.opts, v), s = JSON.stringify(o) + '|' + v[f.k]; if (sig[f.k] !== s) { sig[f.k] = s; const el = $('select', w); el.innerHTML = optHtml(o, v[f.k]); if (el.value !== String(v[f.k] == null ? '' : v[f.k])) v[f.k] = el.value; } }
-      else if (f.type === 'seg') { const o = val(f.opts, v); $('.seg', w).innerHTML = o.map(x => '<button type="button" data-v="' + h(x[0]) + '" class="' + (String(x[0]) === String(v[f.k]) ? 'on' : '') + '">' + h(x[1]) + '</button>').join(''); }
+      else if (f.type === 'seg') { const o = val(f.opts, v), sg = $('.seg', w); sg.innerHTML = o.map(x => '<button type="button" data-v="' + h(x[0]) + '" class="' + (String(x[0]) === String(v[f.k]) ? 'on' : '') + '">' + h(x[1]) + '</button>').join('');
+        // a row of pills that does not fit scrolls sideways (the types of an entry): keep the chosen one in sight, and mark the row as having more
+        const more = sg.scrollWidth > sg.clientWidth + 2, on = more && $('.on', sg); sg.classList.toggle('ovf', more);
+        if (on) { const l = on.getBoundingClientRect().left - sg.getBoundingClientRect().left + sg.scrollLeft; if (l < sg.scrollLeft + 4 || l + on.offsetWidth > sg.scrollLeft + sg.clientWidth - 34) sg.scrollLeft = Math.max(0, l - (sg.clientWidth - on.offsetWidth) / 2); }
+        if (more) { sg.classList.toggle('sl', sg.scrollLeft > 4); sg.classList.toggle('se', sg.scrollLeft + sg.clientWidth >= sg.scrollWidth - 4); } }
       else if (f.type === 'html') $('[data-html]', w).innerHTML = f.html(v);
       else if (f.type === 'pick' && changed !== f.k && document.activeElement !== $('.pk input', w)) { if (v[f.k] && !pickOpts(f).some(x => x.id === v[f.k])) v[f.k] = ''; $('.pk input', w).value = pickLabel(f); }
       else if (f.type === 'num' && f.ro) $('[data-k]', w).value = v[f.k] == null ? '' : v[f.k];
@@ -272,6 +279,9 @@ export function form(cfg) {
   });
   root.addEventListener('change', e => { const k = e.target.dataset.k, f = byK[k]; if (f && (f.type === 'select' || f.type === 'date' || f.type === 'check')) { v[k] = f.type === 'check' ? e.target.checked : e.target.value; sig[k] = null; changed(k); } });
   root.addEventListener('keydown', e => { if (e.key === 'Escape' && openPk) { e.stopPropagation(); closePk(); } });
+  // a scrolled row of pills fades at the side(s) where there is more
+  const edges = sg => { sg.classList.toggle('sl', sg.scrollLeft > 4); sg.classList.toggle('se', sg.scrollLeft + sg.clientWidth >= sg.scrollWidth - 4); };
+  root.addEventListener('scroll', e => { if (e.target.classList && e.target.classList.contains('seg')) edges(e.target); }, true);
   root.addEventListener('click', e => {
     const dd = e.target.closest('.pk .dd'); if (dd) { const box = dd.parentElement; if (openPk && openPk.box === box) closePk(); else { if (openPk) closePk(); listPk(box, byK[box.dataset.pk], ''); } return; }
     const it = e.target.closest('.pk .it'); if (it) {

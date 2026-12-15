@@ -33,3 +33,5 @@ td{padding:10px;border-bottom:1px solid var(--rule);vertical-align:top}
 footer{border-top:1px solid var(--rule);padding:20px 22px 30px;font-size:14px;color:var(--soft);text-align:center}
 footer a{margin:0 8px}
 @media (max-width:520px){body{font-size:16px}.top nav{gap:12px;font-size:14px}main{padding:26px 16px 44px 30px}main::before{left:14px}}
+
+ol{padding-left:22px;margin:0 0 14px}

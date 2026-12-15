@@ -4,6 +4,7 @@ import * as A from './actions.js';
 import * as Acc from './account.js';
 import * as sync from './sync.js';
 import * as ads from './ads.js';
+import * as Billing from './billing.js';
 import { pages, acts, inputs, h, sheet, ask, form, toast, render, kv, menu, $, ic, ico, avatar, choose } from './ui.js';
 import { currencies, typeLabel, isLive } from './ledger.js';
 import { readXlsx, convertV3 } from './importer.js';
@@ -27,8 +28,8 @@ pages.settings = { title: 'Settings', leave() { bkOpen = false; }, render() {
     : !a ? '<p class="sm mut" style="margin-bottom:10px">Connect a Google account to keep a copy of the book in your own Google Drive and use it on your other devices.</p><button class="btn p" data-a="gSignIn">Continue with Google</button>'
     : kv('Google account', h(a.email)) + kv('Status', h(syncText()) + (sync.state.error ? '<div class="sm neg">' + h(sync.state.error) + '</div>' : '')) + kv('Last synced', ago(local('lastSync'))) + (local('unsynced') ? kv('Waiting to upload', 'yes') : '') +
       '<div class="bar" style="margin:10px 0 0"><button class="btn p" data-a="syncNow">Sync now</button>' + (sync.state.status === 'signin' ? '<button class="btn" data-a="gSignIn">Sign in again</button>' : '') + '</div><div class="hint">Every entry is saved to your Google Drive a few seconds after you make it — and again whenever the app is opened.</div>');
-  if (conf) x += card('Plan', '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><b>' + (pl === 'pro' ? '⭐ Pro — no ads' : 'Free — with ads') + '</b><div class="sm mut">' + (!owner ? 'Staff follow the owner\'s plan.' : pl === 'pro' ? 'License Key active for ' + h(a ? a.email : '') : 'Upgrade to remove the ads and open every page.') + '</div></div>' +
-    (owner && pl !== 'pro' ? '<button class="btn p" data-a="upgrade">Upgrade to Pro</button>' : '') + '</div>' + (owner && pl !== 'pro' && CFG().UPGRADE_HELP ? '<div class="hint">' + h(CFG().UPGRADE_HELP) + '</div>' : ''));
+  if (conf) x += card('Plan', '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><b>' + (pl === 'pro' ? '⭐ Pro — no ads' : 'Free — with ads') + '</b><div class="sm mut">' + (!owner ? 'Staff follow the owner\'s plan.' : pl === 'pro' ? (playLic() ? 'Bought with Google Play · ' : 'License Key active for ') + h(a ? a.email : '') : 'Upgrade to remove the ads and open every page.') + '</div></div>' +
+    (owner && pl !== 'pro' ? '<button class="btn p" data-a="upgrade">Upgrade to Pro</button>' : '') + '</div>' + (owner && pl !== 'pro' && !Acc.inApp() && CFG().UPGRADE_HELP ? '<div class="hint">' + h(CFG().UPGRADE_HELP) + '</div>' : ''));
   if (admin) {
     const users = list('usr').sort((p, q) => (q.owner || 0) - (p.owner || 0) || p.name.localeCompare(q.name));
     x += card('Users &amp; staff', '<div class="rows">' + users.map(p => '<div class="row">' + avatar(p, '', p.st === 'Active' ? '' : 'background:var(--t3);filter:grayscale(1)') + '<div class="m"><div class="t">' + h(p.name) + (p.owner ? ' <span class="tag g">Owner</span>' : '') + (p.st !== 'Active' ? ' <span class="tag rd">Removed</span>' : !p.pin ? ' <span class="tag o">has not joined yet</span>' : '') + '</div><div class="d">' + h(p.role + (p.email ? ' · ' + p.email : '')) + '</div></div>' +
@@ -50,6 +51,8 @@ pages.settings = { title: 'Settings', leave() { bkOpen = false; }, render() {
         '<div class="hint">' + (drive ? 'Backups are made automatically in the folder “Daily Hishab Backups” in your Drive, at the first sync of the day on this (the owner’s) device: <b>one a day</b> (the last ' + keep.daily + ' are kept), <b>one a week</b> (the last ' + keep.weekly + ') and <b>one a month</b> (the last ' + keep.monthly + ' — ' + yrs + '). Older ones are deleted when a new one has been saved. Backups you make yourself with “Back up now” are kept apart (the newest ' + keep.manual + ').' + (repOn ? ' At the start of each month an Excel report of the month that ended is saved there too and sent to every Admin by e-mail.' : '') : 'Automatic daily backups need Google Drive (see “Google Drive sync” above). Until then, download a backup file from time to time and keep it somewhere safe.') + '</div></div>' : '')) +
     card('Move from the old Daily Hishab (v3)', '<p class="sm mut" style="margin-bottom:10px">Bring your accounts, entries, people, shopping list and EMI plans from the old Google Sheet book.</p><button class="btn" data-a="importV3">Import an old book…</button>');
   }
+  // Help & support: a chat on WhatsApp with the people who make the app (config.js: WHATSAPP). General help — not a way to buy.
+  if (helpLink()) x += card('Help &amp; support', '<div class="menu"><a class="btn" href="' + h(helpLink()) + '" target="_blank" rel="noopener">' + WA_IC + 'Contact support on WhatsApp</a></div><div class="hint">It opens WhatsApp with a message to us' + (a ? ' that has your Google account in it (' + h(a.email) + '), so we can find your book’s licence' : '') + '. Nothing is sent until you send it.</div>');
   x += card('App', '<div class="menu">' + (globalThis.dhInstall ? '<button class="btn" data-a="install">📲 Install the app on this device</button>' : '') + '<a class="btn" href="' + h(CFG().PRIVACY_URL || 'privacy.html') + '" target="_blank" rel="noopener">Privacy Policy</a><a class="btn" href="about.html" target="_blank" rel="noopener">About Daily Hishab</a></div><div class="hint">Version ' + h(CFG().VERSION || '1.0') + '</div>');
   return x + '<div class="menu" style="margin-bottom:20px">' + (conf && a ? '<button class="btn d" data-a="logout">Logout</button>' : '<button class="btn d" data-a="erase">Erase the book from this device</button>') + '</div>';
 } };
@@ -86,10 +89,42 @@ acts.lockNow = () => { Acc.endSession(); ads.resetSession(); globalThis.dhRoute(
 // ---- Google
 acts.gSignIn = () => sync.signIn().catch(e => toast(e.message, true));
 acts.syncNow = async () => { toast('Syncing…'); const r = await sync.syncNow(); toast(r.error ? r.error : r.offline ? 'You are offline — saved on this device' : 'Up to date ✓', !!r.error); render(); };
+// was Pro bought with Google Play? (its licence id starts with P; a License Key's with L)
+const playLic = () => { const l = local('lic') || {}; return l.via === 'play' || /^P\d/.test(String(l.licenseId || '')); };
+// OUTSIDE the Android app: a chat with the seller on WhatsApp, the buyer's Google e-mail already written in the message —
+// so the seller gets the buyer's WhatsApp number and Google account in one message, and no server is involved.
+export const waLink = () => { const n = String(CFG().WHATSAPP || '').replace(/\D/g, ''), a = sync.account(); return n ? 'https://wa.me/' + n + '?text=' + encodeURIComponent('Assalamu alaikum. I want Daily Hishab Pro (a License Key).' + (a && a.email ? '\nMy Google account: ' + a.email : '')) : ''; };
+// plain icons of the app's own set: a speech bubble for the chat, a bag for the purchase
+const WA_IC = '<svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 01-12.3 7.4L3 20.5l1.6-5.4A8.4 8.4 0 1121 11.5z"/></svg>', GP_IC = ic('bag', 18, 2);
+// SUPPORT on WhatsApp — help with the app, or with a key that does not work. It is support, not a shop: the message that is
+// written for the user says "I need help", and nothing inside the Android app says that a key can be had there (Google Play's
+// Payments policy lets an app point to help, not to another way of paying).
+export const helpLink = about => { const n = String(CFG().WHATSAPP || '').replace(/\D/g, ''), a = sync.account(); return n ? 'https://wa.me/' + n + '?text=' + encodeURIComponent('Assalamu alaikum. I need help with ' + (about === 'key' ? 'my Daily Hishab License Key' : 'Daily Hishab') + '.' + (a && a.email ? '\nMy Google account: ' + a.email : '')) : ''; };
+// UPGRADE TO PRO.
+//   · Inside the Android app: the main thing is "Buy Pro" with Google Play. Under it a small link, "I have a License Key", opens the
+//     key box (for someone who already has a key); under the box, small and grey: "Problem with your key? Contact support". No
+//     word about where a key is bought — an app from Google Play may not lead its users to another way of paying.
+//     (Where Google Play's button cannot be shown — the product is not set up yet — the key box is there at once.)
+//   · Outside the app (a browser, a PC): the key box, how to get a key (UPGRADE_HELP) and "Message us on WhatsApp".
 export function keyForm(done) {
-  form({ title: 'Upgrade to Pro', submit: 'Activate', values: { key: '' }, focus: 'key',
-    fields: [{ k: 'info', type: 'html', html: () => '<div class="note i">Pro removes all ads and opens every page, for you and your staff. Same book, same data.' + (CFG().UPGRADE_HELP ? '<br><b>' + h(CFG().UPGRADE_HELP) + '</b>' : '') + '</div>' }, { k: 'key', label: 'License Key', req: true, ph: 'DH-XXXX-XXXX-XXXX-XXXX' }],
-    onSubmit: async (v, F) => { let r; try { r = await Acc.activate(v.key); } catch (e) { return e.message; } if (r.error) return r.error; F.close(); toast(r.note || 'Pro is active — thank you ✓'); ads.zone('settings'); render(); if (done) done(); } });
+  const inApp = Acc.inApp(), a = sync.account(), mail = a && a.email ? a.email : 'your Google account'; let prod = null, busy = false, wait = true, keyOpen = false;
+  const keyOn = () => !wait && (!prod || keyOpen);                 // the key box: behind its link where there is a Google Play button
+  const goBtn = () => { const g = F.L.el.querySelector('[data-go]'); if (g) g.hidden = !keyOn(); };   // "Activate" belongs to the key box
+  const fin = msg => { F.close(); toast(msg || 'Pro is active — thank you ✓'); ads.zone('settings'); render(); if (done) done(); };
+  const F = form({ title: 'Upgrade to Pro', submit: 'Activate', values: { key: '' },
+    acts: { buy: async (v, FF, el) => { if (busy) return; busy = true; el.disabled = true; FF.error(''); let r; try { r = await Billing.buy(); } catch (e) { r = { error: e.message || 'Google Play could not be opened' }; } busy = false; el.disabled = false;
+      if (r.ok) fin(r.restored ? 'Pro is back — your Google Play purchase was found ✓' : 'Pro is active — thank you ✓'); else if (r.error) FF.error(r.error); },
+      showKey: (v, FF) => { keyOpen = true; FF.error(''); FF.refresh(); goBtn(); const el = FF.L.el.querySelector('[data-k="key"]'); if (el) el.focus(); } },
+    fields: [{ k: 'info', type: 'html', html: () => '<div class="note i">Pro removes all ads and opens every page, for you and your staff. Same book, same data.' + (!inApp && CFG().UPGRADE_HELP ? '<br><b>' + h(CFG().UPGRADE_HELP) + '</b>' : '') + '</div>' },
+      { k: 'play', type: 'html', show: () => !!prod, html: () => '<button type="button" class="btn p w upb" data-fa="buy">' + GP_IC + '<span>Buy Pro' + (prod.price ? ' — ' + h(prod.price) : '') + '</span></button><div class="hint">One payment with Google Play — not a subscription. Pro is for <b>' + h(mail) + '</b>: on all your devices, and for your staff.</div>' },
+      { k: 'havekey', type: 'html', show: () => !!prod && !keyOpen, html: () => '<button type="button" class="upk" data-fa="showKey">I have a License Key</button>' },
+      { k: 'wa', type: 'html', show: () => !inApp && !prod && !!waLink(), html: () => '<a class="btn w upb wa" href="' + h(waLink()) + '" target="_blank" rel="noopener">' + WA_IC + '<span>Message us on WhatsApp</span></a><div class="hint">It opens WhatsApp with a message to us that already has your Google account in it (' + h(mail) + '). When you have the key, type it below.</div>' },
+      { k: 'key', label: 'License Key', req: true, show: keyOn, ph: 'DH-XXXX-XXXX-XXXX-XXXX' },
+      { k: 'keyhelp', type: 'html', show: () => inApp && keyOn() && !!helpLink('key'), html: () => '<div class="uph">Problem with your key? <a href="' + h(helpLink('key')) + '" target="_blank" rel="noopener">Contact support</a></div>' }],
+    onSubmit: async (v, FF) => { if (!keyOn()) return; let r; try { r = await Acc.activate(v.key); } catch (e) { return e.message; } if (r.error) return r.error; fin(r.note); } });
+  goBtn();
+  Billing.product().catch(() => null).then(p => { if (!F.L.el.isConnected) return; wait = false; prod = p || null; F.refresh(); goBtn(); if (keyOn() && !inApp) { const el = F.L.el.querySelector('[data-k="key"]'); if (el) el.focus({ preventScroll: true }); } });
+  return F;
 }
 acts.upgrade = () => { if (!sync.account()) { toast('Sign in with Google first', true); return; } keyForm(); };
 

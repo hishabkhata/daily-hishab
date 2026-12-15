@@ -1,7 +1,7 @@
 // Daily Hishab — everything that changes the book. Each action checks its input, writes, and returns
 // {ok:true, …} or {error:'message for the user'}. Nothing here touches the screen or the network.
 import { S, get, list, put, patch, remove, batch, getD, setting, setSetting } from './store.js';
-import { BASIC_TYPES, IN_TYPES, SIGNED_TYPES, NO_CASH, INV_TYPES, OWNER, LINKED_TYPES, GIFT_KINDS, giftKind, isLive, accCur, rateOf, typeLabel, refCount, findByName, currencies, owed, duesByProject } from './ledger.js';
+import { BASIC_TYPES, IN_TYPES, SIGNED_TYPES, NO_CASH, INV_TYPES, OWNER, LINKED_TYPES, GIFT_KINDS, giftKind, isHeld, isRelease, isLive, accCur, rateOf, typeLabel, refCount, findByName, currencies, owed, duesByProject } from './ledger.js';
 import * as cards from './cards.js';
 import { num, r2, str, lc, uid, today, isDate, MAIN } from './util.js';
 
@@ -104,10 +104,15 @@ function buildBasic(d, self) {
   let fee = Math.max(0, num(d.fee)), feeFx = null;
   if (!feeAllowed(type) || !acct) fee = 0;
   if (fee > 0 && fx && fx.c !== 'BDT' && !d.feeIsBdt) { feeFx = { c: fx.c, a: fee, r: rate }; fee = r2(fee * rate); }
-  const gk = type === 'gift' ? (GIFT_KINDS.some(k => k[0] === str(d.gk)) ? str(d.gk) : 'donation') : '';       // a gift keeps its kind
+  // a gift keeps its kind. "Other" is not a kind any more: only the entry that already has it keeps it through an edit
+  const gk = type === 'gift' ? (GIFT_KINDS.some(k => k[0] === str(d.gk)) || (self && self.type === 'gift' && str(d.gk) && self.gk === str(d.gk)) ? str(d.gk) : 'donation') : '';
+  // a gift paid out of the interest kept as a payable (ledger.js: isRelease): not more than is still kept. Being edited, it gives its own part back first.
+  const rel = type === 'gift' && !!d.rel;
+  if (rel) { const open = r2(getD().intPay + (isRelease(self) ? Math.abs(num(self.amt)) : 0)); if (!(open > 0.004)) return err('No interest is kept as payable'); if (Math.abs(amount) > open + 0.005) return err('Only ' + open + ' of interest is kept as payable — give the rest as an ordinary gift (or split the amount)'); }
   const t = { date: d.date, desc: str(d.desc) || (gk ? giftKind({ type, gk }) : typeLabel(type)), type, gk: gk || undefined, cat, sub, acc: acct, amt: amount, person, prj, inv,
     note: str(d.note), ref: str(d.ref), fee: r2(fee), feeCat: fee > 0 ? feeCatId(d.feeCat) : '' };
   if (fx) t.fx = fx; if (paid !== undefined) t.paid = paid; if (noCash) t.so = 1;
+  if (rel) { t.rel = 1; t.prj = ''; }             // it is not a cost of anything — not of a project either
   return { t, feeFx };
 }
 export function addEntry(d) {
@@ -173,13 +178,17 @@ export function withdrawSaving(id, d) {
   const b = buildWithdraw(id, d); if (b.error) return b;
   return batch(() => { commit(b); return ok(); });
 }
+// INTEREST RECEIVED — of an FDR, of a deposit (DPS, savings), or of a bank account itself (no record: id ''). d.hold: "Transfer to
+// Payable" — the money comes in, but as a payable (interest to give away), not as income (ledger.js: isHeld).
 function buildInterest(id, d, self) {
-  d = d || {}; if (!get('fdr', id)) return err('FDR not found');
+  d = d || {}; id = str(id); const coll = !id ? '' : get('fdr', id) ? 'fdr' : get('dep', id) ? 'dep' : null; if (coll === null) return err('Deposit / FDR not found');
   const amt = Math.abs(num(d.amount)); if (amt <= 0) return err('Enter amount');
   if (!d.acc || !get('acc', d.acc)) return err('Select the account');
   if (dormant(d.acc, self)) return err(dormant(d.acc, self));
   const f = feeOf(d, str(d.acc));
-  return { t: Object.assign({ date: isDate(d.date) ? d.date : today(), desc: str(d.desc) || 'FDR Interest: ' + get('fdr', id).name, type: 'fdr_interest', acc: d.acc, amt, link: id, fee: f.fee, feeCat: f.feeCat }, text3(d)), feeFx: f.feeFx };
+  const t = Object.assign({ date: isDate(d.date) ? d.date : today(), desc: str(d.desc) || (coll ? (coll === 'fdr' ? 'FDR Interest: ' : 'Deposit Interest: ') + get(coll, id).name : 'Interest received'), type: 'fdr_interest', acc: d.acc, amt, fee: f.fee, feeCat: f.feeCat }, text3(d));
+  if (id) t.link = id; if (d.hold) t.hold = 1;
+  return { t, feeFx: f.feeFx };
 }
 export function fdrInterest(id, d) {
   const b = buildInterest(id, d); if (b.error) return b;
@@ -274,8 +283,9 @@ export function setOff(personId, d) {
 }
 // the Description an entry gets when none is typed (the form leaves the box empty for these, so a new name is followed)
 export function autoDesc(t) {
-  const n = { loan_given: 'Loan Given: ', loan_received: 'Loan Received: ', new_deposit: 'New Deposit: ', new_fdr: 'New FDR: ', loan_repay_received: 'Loan Repayment: ', loan_repay_paid: 'Loan Repayment: ', fdr_interest: 'FDR Interest: ' }[t.type];
+  const n = { loan_given: 'Loan Given: ', loan_received: 'Loan Received: ', new_deposit: 'New Deposit: ', new_fdr: 'New FDR: ', loan_repay_received: 'Loan Repayment: ', loan_repay_paid: 'Loan Repayment: ', fdr_interest: t.link && get('dep', t.link) ? 'Deposit Interest: ' : 'FDR Interest: ' }[t.type];
   const rec = t.link ? get('loan', t.link) || get('dep', t.link) || get('fdr', t.link) : null;
+  if (t.type === 'fdr_interest' && !rec) return 'Interest received';
   if (t.type === 'deposit_withdrawal') return rec ? (get('fdr', t.link) ? 'FDR Encashed: ' : 'Deposit Withdrawal: ') + rec.name : '';
   return n ? (rec ? n + rec.name : '') : t.type === 'transfer' ? 'Transfer' : t.type === 'gift' ? giftKind(t) : typeLabel(t.type);
 }
@@ -311,6 +321,8 @@ export function editEntry(id, d) {
   }
   if (type === 'settlement') return err('Use “Set off” on the person’s page');
   const b = build(Object.assign({}, d, { type }), orig); if (b.error) return b;
+  // interest kept as a payable, of which a part is already given away, cannot be taken from under those gifts
+  { const was = isHeld(orig) ? Math.abs(num(orig.amt)) : 0, now = isHeld(b.t) ? Math.abs(num(b.t.amt)) : 0; if (was > now + 0.005 && D.intPay - was + now < -0.005) return err('Of the interest kept as payable, ' + D.intGiven + ' is already given away. Reverse that gift first, or keep this entry as a payable of at least ' + r2(was - D.intPay) + '.'); }
   // the record this entry opened (a loan, a deposit, an FDR), and the other entries that hang on it
   const own = OWNER[orig.type], ownId = own && orig.link && get(own, orig.link) ? orig.link : '', keepRec = !!ownId && !!b.rec && b.rec[0] === own;
   const others = ownId ? list('tx').filter(t => t.link === ownId && t.id !== id && t.kind !== 'fee' && isLive(t)) : [];
@@ -345,7 +357,8 @@ export function reverseEntry(id) {
     const n = linked.filter(x => x.type === 'loan_repay_received' || x.type === 'loan_repay_paid').length;
     if (n) return err('Reverse the ' + n + ' repayment(s) of this loan first');
   }
-  if (t.type === 'new_deposit' && linked.some(x => x.type === 'deposit_withdrawal')) return err('Reverse the withdrawal of this deposit first');
+  if (t.type === 'new_deposit' && linked.some(x => x.type === 'deposit_withdrawal' || x.type === 'fdr_interest')) return err('Reverse the interest and withdrawal entries of this deposit first');
+  if (isHeld(t) && getD().intPay - Math.abs(num(t.amt)) < -0.005) return err('This interest was kept as payable and is already given away. Reverse that gift first.');
   if (t.type === 'new_fdr' && linked.some(x => x.type === 'fdr_interest' || x.type === 'deposit_withdrawal')) return err('Reverse the interest and withdrawal entries of this FDR first');
   return batch(() => {
     const stamp = { st: 'R', revAt: new Date().toISOString(), revBy: ctx.name };

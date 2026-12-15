@@ -18,10 +18,19 @@ export const EXPENSE_TYPES = ['expense', 'credit_purchase', 'gift'];
 // GIFT & DONATION — money given away: an expense like any other (Expense page, Dashboard, a project's cost), with its kind
 // kept on the entry (t.gk). The tax report reads the kind: a Zakat and a Donation are offered for the tax rebate, and
 // all of them go to the "festival and other special expense" line of the yearly expenses.
-export const GIFT_KINDS = [['sadaqah', 'Sadaqah'], ['gift', 'Gift'], ['donation', 'Donation / Dan'], ['zakat', 'Zakat'], ['other', 'Other']];
-export const giftKind = t => (t && t.type === 'gift' ? (GIFT_KINDS.find(k => k[0] === t.gk) || GIFT_KINDS[2])[1] : '');
+export const GIFT_KINDS = [['sadaqah', 'Sadaqah'], ['gift', 'Gift / Hadiah'], ['donation', 'Donation / Dan'], ['zakat', 'Zakat']];
+// "Other" was a kind until build 30. An entry that has it keeps it — its name is still shown, and an edit leaves it — but a new entry cannot choose it.
+export const GIFT_OLD = [['other', 'Other']];
+export const giftKind = t => (t && t.type === 'gift' ? (GIFT_KINDS.concat(GIFT_OLD).find(k => k[0] === t.gk) || GIFT_KINDS[2])[1] : '');
+// INTEREST KEPT AS A PAYABLE (build 30) — for someone who will not use interest. An Interest Received entry ticked "Transfer to
+// Payable" (t.hold) puts the money in the account as always, but it is NOT income: it is a payable, "Interest to give away"
+// (D.intPay; a liability in net worth). A Gift & Donation ticked "paid from the interest kept as payable" (t.rel) gives it away:
+// it is NOT an expense — the money was never the user's income — and it lowers that payable.
+// The Income Tax report does not follow this: by law the interest is income and the money given away is a gift.
+export const isHeld = t => !!t && t.type === 'fdr_interest' && !!t.hold;
+export const isRelease = t => !!t && t.type === 'gift' && !!t.rel;
 // the type as it is shown for one entry: a gift says its kind
-export const typeOf = t => (t && t.type === 'gift' ? giftKind(t) + ' (' + TYPE_LABEL.gift + ')' : typeLabel(t ? t.type : ''));
+export const typeOf = t => (t && t.type === 'gift' ? giftKind(t) + ' (' + TYPE_LABEL.gift + ')' + (t.rel ? ' — from interest payable' : '') : typeLabel(t ? t.type : '') + (isHeld(t) ? ' — kept as payable' : ''));
 export const NO_CASH = ['add_receivable', 'add_payable', 'settlement'];
 export const INV_TYPES = ['new_investment', 'profit_received', 'capital_withdrawal'];
 export const IN_TYPES = ['income', 'receive_payment', 'profit_received', 'capital_withdrawal', 'add_receivable'];
@@ -38,7 +47,7 @@ export const TYPE_LABEL = {
   add_receivable: 'Add Receivable', add_payable: 'Add Payable', receive_payment: 'Receive Payment', make_payment: 'Make Payment',
   advance_payment: 'Advance Payment', pay_bill: 'Pay Bill', new_investment: 'New Investment', profit_received: 'Profit Received',
   capital_withdrawal: 'Capital Withdrawal', new_deposit: 'New Deposit', deposit_withdrawal: 'Deposit / FDR Withdrawal', new_fdr: 'New FDR',
-  fdr_interest: 'FDR Interest', adjustment: 'Adjustment', opening_balance: 'Opening Balance', settlement: 'Net Settlement',
+  fdr_interest: 'Interest Received', adjustment: 'Adjustment', opening_balance: 'Opening Balance', settlement: 'Net Settlement',
   gift: 'Gift & Donation',
   capital_loss: 'Investment loss'              // not an entry: the capital still in an investment when it was closed (derive → D.invLoss)
 };
@@ -77,14 +86,14 @@ export function accMoves(B, t) {
 
 // ---------------------------------------------------------------- everything derived from the entries
 export function derive(B) {
-  const D = { acc: {}, ppl: {}, prj: {}, inv: {}, loan: {}, dep: {}, fdr: {}, byLink: {}, live: [], feeKind: {}, parentOf: {} };
+  const D = { acc: {}, ppl: {}, prj: {}, inv: {}, loan: {}, dep: {}, fdr: {}, byLink: {}, live: [], feeKind: {}, parentOf: {}, intHeld: 0, intGiven: 0, intPay: 0 };
   const each = (c, f) => { const o = B[c]; for (const k in o) if (!o[k].d) f(o[k]); };
   each('acc', a => { D.acc[a.id] = 0; });
   each('ppl', p => { D.ppl[p.id] = { recv: 0, pay: 0, lrecv: 0, lpay: 0, stl: 0 }; });
   each('prj', p => { D.prj[p.id] = { inc: 0, incUsd: 0, exp: 0 }; });
   each('inv', v => { D.inv[v.id] = { cap: 0, profit: 0 }; });
   each('loan', l => { D.loan[l.id] = { paid: 0, status: l.st || 'Active' }; });
-  each('dep', d => { D.dep[d.id] = { principal: num(d.principal), status: d.st || 'Active' }; });
+  each('dep', d => { D.dep[d.id] = { principal: num(d.principal), interest: 0, status: d.st || 'Active' }; });
   each('fdr', f => { D.fdr[f.id] = { principal: num(f.principal), interest: 0, status: f.st || 'Active' }; });
   const bump = (o, k, f, v) => { if (o[k]) o[k][f] = r2(o[k][f] + v); };
 
@@ -106,8 +115,10 @@ export function derive(B) {
     }
     if (type === 'profit_received' && t.inv) bump(D.inv, t.inv, 'profit', abs);
     if ((type === 'loan_repay_received' || type === 'loan_repay_paid') && t.link) bump(D.loan, t.link, 'paid', abs);
-    if (type === 'fdr_interest' && t.link) bump(D.fdr, t.link, 'interest', abs);
+    if (type === 'fdr_interest' && t.link) { bump(D.fdr, t.link, 'interest', abs); bump(D.dep, t.link, 'interest', abs); }    // interest of an FDR, or of a deposit
+    if (isHeld(t)) D.intHeld = r2(D.intHeld + abs); else if (isRelease(t)) D.intGiven = r2(D.intGiven + abs);
   });
+  D.intPay = r2(D.intHeld - D.intGiven);              // interest still to give away
 
   // status of loans, deposits and FDRs comes from the entries that created / closed them
   each('loan', l => {
@@ -128,7 +139,7 @@ export function derive(B) {
     if (f.kind !== 'fee' || !f.link) return;
     const p = B.tx[f.link]; if (!p) return;
     D.parentOf[f.id] = p;
-    D.feeKind[f.id] = INCOME_TYPES.indexOf(p.type) >= 0 ? 'income' : (p.type === 'transfer' && accCur(B, p.acc) !== 'BDT') ? 'withdraw' : 'cost';
+    D.feeKind[f.id] = INCOME_TYPES.indexOf(p.type) >= 0 && !isHeld(p) ? 'income' : (p.type === 'transfer' && accCur(B, p.acc) !== 'BDT') ? 'withdraw' : 'cost';
   });
   D.live.sort(byDateDesc);
   // INVESTMENTS, oldest entry first (on one date, money put in comes before money taken out): a Capital Withdrawal takes
@@ -255,7 +266,8 @@ export function balances(B, D) {
   for (const id in D.ppl) { const o = owed(D.ppl[id]); r.rec += o.asset; r.pay += o.liab; }
   for (const id in D.dep) if (D.dep[id].status === 'Active') r.dep += D.dep[id].principal;
   for (const id in D.fdr) if (D.fdr[id].status === 'Active') r.fdr += D.fdr[id].principal;
-  r.netWorth = r.liquid + r.foreignBdt + r.cc + r.inv + r.rec - r.pay + r.dep + r.fdr;
+  r.intPay = D.intPay || 0;                         // interest kept as a payable, not yet given away
+  r.netWorth = r.liquid + r.foreignBdt + r.cc + r.inv + r.rec - r.pay - r.intPay + r.dep + r.fdr;
   Object.keys(r).forEach(k => { if (typeof r[k] === 'number') r[k] = r2(r[k]); });
   return r;
 }
@@ -333,7 +345,7 @@ export function unassignedCosts(B, D, from, to) {
   const skip = (B.set.tax && B.set.tax.v && B.set.tax.v.notProject) || {}, team = {};
   D.live.forEach(t => { if (t.prj && t.person) { team[t.person] = team[t.person] || {}; team[t.person][t.prj] = (team[t.person][t.prj] || 0) + 1; } });
   const catName = id => (B.cat[id] && B.cat[id].name) || '';
-  return D.live.filter(t => t.date >= from && t.date <= to && !D.prjOf(t) && !skip[t.id] && COST_TYPES.indexOf(t.type) >= 0 && !t.kind &&
+  return D.live.filter(t => t.date >= from && t.date <= to && !D.prjOf(t) && !skip[t.id] && COST_TYPES.indexOf(t.type) >= 0 && !t.kind && !isRelease(t) &&
     (/project/i.test(catName(t.cat) + ' ' + catName(t.sub)) || (t.person && team[t.person])))
     .map(t => { const m = t.person && team[t.person]; return { t, guess: m ? Object.keys(m).sort((a, b) => m[b] - m[a])[0] : projects.length === 1 ? projects[0] : '' }; });
 }
@@ -426,6 +438,7 @@ export function duesByProject(B, D, personId, asOf) {
   const payTotal = s ? add(pay, s.pay) : 0, recTotal = s ? add(rec, s.rec) : 0;
   return { pay, rec, payTotal, recTotal, newest: s ? s.pay.concat(s.rec).reduce((m, l) => (l.left > 0.004 && l.date > m ? l.date : m), '') : '' };
 }
+// opts.tax    === true   → the Income Tax report: a gift paid from interest kept as payable is listed too (by law it is a gift)
 // opts.credit === false  → leave out what was bought on credit (বাকি) and not paid yet
 // opts.card   === false  → leave out what was bought with a credit card
 // Besides the expense entries and the payments: the loss of a deposit / FDR that gave back less than was put in, and
@@ -437,7 +450,7 @@ export function expenseRows(B, D, from, to, opts = {}) {
     const pay = PX[t.id];
     if (D.prjOf(t) && !pay) return;
     if (t.type === 'deposit_withdrawal') { const g = savingGain(t); if (g < -0.004) rows.push({ t, amount: -g, due: 0, byCard: false, pay: false, loss: true }); return; }
-    if (!pay && (EXPENSE_TYPES.indexOf(t.type) < 0 || D.isIncomeCharge(t))) return;
+    if (!pay && (EXPENSE_TYPES.indexOf(t.type) < 0 || D.isIncomeCharge(t) || (isRelease(t) && !opts.tax))) return;
     const byCard = !!(t.acc && B.acc[t.acc] && B.acc[t.acc].type === 'cc');
     let a = Math.abs(D.bdt(t)), due = 0;
     if (pay) a = opts.credit === false ? pay.cash : pay.full;
@@ -457,7 +470,7 @@ export function incomeRows(B, D, from, to) {
     if (t.date < from || t.date > to) return;
     if (PI[t.id]) { rows.push({ t, amount: PI[t.id], other: true }); return; }
     if (D.prjOf(t)) return;
-    if (INCOME_TYPES.indexOf(t.type) >= 0 && num(t.amt) > 0) rows.push({ t, amount: D.bdt(t) });
+    if (INCOME_TYPES.indexOf(t.type) >= 0 && num(t.amt) > 0 && !isHeld(t)) rows.push({ t, amount: D.bdt(t) });
     else if (D.isIncomeCharge(t)) charges.push({ t, amount: Math.abs(D.bdt(t)), parent: D.parentOf[t.id], kind: D.feeKind[t.id] });
   });
   return { rows, charges, projects: projectProfits(B, D, from, to) };
@@ -471,6 +484,7 @@ export function periodSummary(B, D, from, to) {
   D.live.forEach(t => {
     if (t.date < from || t.date > to) return;
     const a = D.bdt(t), mine = !D.prjOf(t);
+    if (isHeld(t) || isRelease(t)) return;                  // interest kept as a payable, and its giving away: neither income nor expense
     if (INCOME_TYPES.indexOf(t.type) >= 0) { all.inc += a; if (mine) inc += a; }
     else if (EXPENSE_TYPES.indexOf(t.type) >= 0) {
       if (D.isIncomeCharge(t)) { all.inc -= Math.abs(a); all.chg += Math.abs(a); if (mine) { inc -= Math.abs(a); chg += Math.abs(a); } }

@@ -68,7 +68,7 @@ export function taxReport(B, D, T, y, who, todayStr) {
   if (C.wd > 0) { const biz = heads.find(h => h.key === 'biz'), to = biz.amount >= C.wd ? biz : heads.slice().sort((a, b) => b.amount - a.amount)[0]; to.wd = r2(C.wd); to.amount = r2(to.amount - C.wd); }
   const exempt = C.rows.filter(x => !x.on), exemptTot = r2(exempt.reduce((s, x) => s + Math.max(0, x.net), 0));
   const cat = id => (id && B.cat[id] && !B.cat[id].d && B.cat[id].name) || '', byCat = {};
-  expenseRows(B, D, R.from, R.to, {}).forEach(x => { if (x.loss) return;       /* a loss on a deposit or an investment is not a living expense */ const gift = x.t.type === 'gift' ? 'Gift & Donation › ' + giftKind(x.t) : '', k = gift ? gift + (cat(x.t.cat) ? ' · ' + cat(x.t.cat) : '') : (cat(x.t.cat) || 'No category') + (cat(x.t.sub) ? ' › ' + cat(x.t.sub) : ''); byCat[k] = r2((byCat[k] || 0) + x.amount); });
+  expenseRows(B, D, R.from, R.to, { tax: true }).forEach(x => { if (x.loss) return;       /* a loss on a deposit or an investment is not a living expense */ const gift = x.t.type === 'gift' ? 'Gift & Donation › ' + giftKind(x.t) : '', k = gift ? gift + (cat(x.t.cat) ? ' · ' + cat(x.t.cat) : '') : (cat(x.t.cat) || 'No category') + (cat(x.t.sub) ? ' › ' + cat(x.t.sub) : ''); byCat[k] = r2((byCat[k] || 0) + x.amount); });
   const life = LIFE.map((name, i) => ({ line: i, name, items: [], amount: 0 }));
   Object.keys(byCat).sort((a, b) => byCat[b] - byCat[a]).forEach(k => { const L = life[lifeLine(k)]; L.items.push({ name: k, amount: byCat[k] }); L.amount = r2(L.amount + byCat[k]); });
   const lifeTot = r2(life.reduce((s, L) => s + L.amount, 0)), now = asOf(B, at), prev = asOf(B, y + '-06-30');

@@ -6,6 +6,7 @@ import * as A from './actions.js';
 import * as Acc from './account.js';
 import * as sync from './sync.js';
 import * as ads from './ads.js';
+import * as Billing from './billing.js';
 import { $, h, showPage, initHistory, closeAll, paintMe, avatar, pages, toast, view } from './ui.js';
 import { keyForm, openImport } from './settings.js';
 
@@ -27,6 +28,8 @@ function enterApp() {
   let rf = null; try { rf = JSON.parse(sessionStorage.getItem('dh_refresh') || 'null'); sessionStorage.removeItem('dh_refresh'); } catch (e) { /* ignore */ }
   if (rf && Date.now() - num0(rf.at) < 60000) { if (rf.page && rf.page !== 'dashboard' && pages[rf.page]) showPage(rf.page, null, true); if (rf.msg) toast(String(rf.msg), !!rf.bad); }
   Acc.ensureStamp().catch(() => {}); Acc.checkStamp().then(() => ads.zone(view.page)).catch(() => {});
+  // inside the Android app: Pro bought with Google Play on this phone's Play account comes back by itself (a reinstall, a new phone)
+  Billing.autoRestore().then(got => { if (got) { toast('Pro is back — your Google Play purchase was found ✓'); ads.zone(view.page); if (view.page === 'settings') showPage('settings', null, true); } }).catch(() => {});
   if (sessionStorage.getItem('dh_after') === 'import') { sessionStorage.removeItem('dh_after'); openImport(); }
 }
 const pendingJoin = () => { try { return localStorage.getItem('dh_join') || ''; } catch (e) { return ''; } };
@@ -50,7 +53,7 @@ async function decide(note) {
     } else return setup();
   }
   if (sync.state.status === 'revoked') return revoked();
-  if (Acc.needsKey()) return needKey();
+  if (Acc.needsKey()) { try { await Billing.autoRestore(); } catch (e) { /* no Google Play here */ } if (Acc.needsKey()) return needKey(); }
   if (Acc.freeBlocked()) return useApp();
   if (Acc.sessionUser()) return enterApp();
   if (!list('usr').length) return setup(true);                       // a restored / imported book with no users yet
@@ -70,7 +73,7 @@ function welcome(note, bad) {
 function setup(usersOnly) {
   const a = sync.account(), conf = sync.configured(), lic = local('lic'), pro = !!(lic && lic.pro), freeOk = CFG().FREE_PLAN !== false && (!(CFG().ADS || {}).FREE_APP_ONLY || Acc.inApp());
   show('<div class="gcard"><h2>' + (usersOnly ? 'Choose your PIN' : 'Set up your book') + '</h2>' + (a ? '<p>Signed in as <b>' + h(a.email) + '</b></p>' : '') +
-    (conf && a && !usersOnly ? (pro ? '<div class="note g">⭐ A Pro licence is active for this Google account.</div>' : '<div><div class="fl">License Key ' + (freeOk ? '(leave empty to start free, with ads)' : '') + '</div><input class="in" id="gKey" placeholder="DH-XXXX-XXXX-XXXX-XXXX" autocomplete="off">' + (CFG().UPGRADE_HELP ? '<div class="hint">' + h(CFG().UPGRADE_HELP) + '</div>' : '') + '</div>') : '') +
+    (conf && a && !usersOnly ? (pro ? '<div class="note g">⭐ A Pro licence is active for this Google account.</div>' : freeOk && Acc.inApp() ? '' : '<div><div class="fl">License Key ' + (freeOk ? '(leave empty to start free, with ads)' : '') + '</div><input class="in" id="gKey" placeholder="DH-XXXX-XXXX-XXXX-XXXX" autocomplete="off">' + (CFG().UPGRADE_HELP && !Acc.inApp() ? '<div class="hint">' + h(CFG().UPGRADE_HELP) + '</div>' : '') + '</div>') : '') +
     '<div><div class="fl">Your name</div><input class="in" id="gName" value="' + h((a && a.name) || '') + '" autocomplete="name"' + (a && a.name ? '' : ' data-focus') + '></div>' +
     '<div><div class="fl">Choose a 5-digit PIN</div><input class="in pin" id="gPin" type="password" inputmode="numeric" maxlength="5" autocomplete="new-password"' + (a && a.name ? ' data-focus' : '') + '></div>' +
     '<div><div class="fl">PIN again</div><input class="in pin" id="gPin2" type="password" inputmode="numeric" maxlength="5" autocomplete="new-password"></div>' +
@@ -87,7 +90,7 @@ function choosePin(u) { const n = Acc.pinLen(u.role);
   show('<div class="gcard"><h2>Welcome, ' + h(u.name) + '</h2><p>You were added as ' + (u.role === 'Admin' ? 'an Admin' : 'staff') + '. Choose your ' + n + '-digit PIN.</p><input class="in pin" id="gPin" type="password" inputmode="numeric" maxlength="' + n + '" data-focus autocomplete="new-password"><div class="fl">PIN again</div><input class="in pin" id="gPin2" type="password" inputmode="numeric" maxlength="' + n + '" autocomplete="new-password"><button class="btn p g w" data-g="staffPin" data-id="' + h(u.id) + '">Save</button><div class="gerr"></div></div>'); }
 function notInvited(email) { show('<div class="gcard"><h2>No access</h2><p><b>' + h(email) + '</b> is not a user of this book, or the access was removed. Ask the owner to add this Google account under Settings → Users &amp; staff.</p><button class="btn g w" data-g="logout">Use another Google account</button></div>'); }
 function revoked() { show('<div class="gcard"><h2>Access removed</h2><p>The owner removed your access to this book. Its copy is deleted from this device.</p><button class="btn p g w" data-g="logout">OK</button></div>'); }
-function needKey() { show('<div class="gcard"><h2>License Key needed</h2><p>Enter the License Key you received to use Daily Hishab.' + (CFG().UPGRADE_HELP ? '<br><b>' + h(CFG().UPGRADE_HELP) + '</b>' : '') + '</p><button class="btn p g w" data-g="key">Enter License Key</button><div class="glinks"><button class="lnk" data-g="logout">Logout</button></div></div>'); }
+function needKey() { const app = Acc.inApp(); show('<div class="gcard"><h2>' + (app ? 'Daily Hishab Pro' : 'License Key needed') + '</h2><p>' + (app ? 'Daily Hishab needs Pro to be used.' : 'Enter the License Key you received to use Daily Hishab.') + (CFG().UPGRADE_HELP && !app ? '<br><b>' + h(CFG().UPGRADE_HELP) + '</b>' : '') + '</p><button class="btn p g w" data-g="key">' + (app ? 'Upgrade to Pro' : 'Enter License Key') + '</button><div class="glinks"><button class="lnk" data-g="logout">Logout</button></div></div>'); }
 function useApp() { show('<div class="gcard"><h2>Use the Daily Hishab Android app</h2><p>The Free plan works inside the Android app. Pro works everywhere — in any browser and on a PC.</p>' + (CFG().PLAY_URL ? '<a class="btn p g w" href="' + h(CFG().PLAY_URL) + '" target="_blank" rel="noopener">Get it on Google Play</a>' : '') + '<button class="btn g w" data-g="key">Upgrade to Pro</button><div class="glinks"><button class="lnk" data-g="logout">Logout</button></div></div>'); }
 
 // ---------------------------------------------------------------- what the screens do

@@ -21,7 +21,7 @@ export function dataSheets(B, D, o) {
   // ---- Entries: every entry, the newest first (reversed ones are kept and marked)
   const tx = all('tx').filter(t => t.st !== 'X').sort(dateDesc);
   sheets.push({ name: 'Entries', freeze: 1, filter: true, rows: [['Date', 'Type', 'Description', 'Category', 'Sub-Category', 'Account', 'To account', 'Person', 'Project', 'Investment', 'Amount (' + cur + ')', 'Foreign currency', 'Foreign amount', 'Rate', 'Paid now (' + cur + ')', 'Reference', 'Notes', 'Status', 'Entered by', 'ID'].map(H)]
-    .concat(tx.map(t => [Dt(t.date), t.type === 'gift' ? giftKind(t) + ' (' + typeLabel('gift') + ')' : typeLabel(t.type) + (t.kind === 'fee' ? ' — fee' : t.kind === 'emi' ? ' — EMI' : ''), t.desc || '', nm('cat', t.cat), nm('cat', t.sub), nm('acc', t.acc), nm('acc', t.to), nm('ppl', t.person), nm('prj', D.prjOf(t)), nm('inv', t.inv),
+    .concat(tx.map(t => [Dt(t.date), t.type === 'gift' ? giftKind(t) + ' (' + typeLabel('gift') + ')' + (t.rel ? ' — from interest payable' : '') : typeLabel(t.type) + (t.kind === 'fee' ? ' — fee' : t.kind === 'emi' ? ' — EMI' : t.hold ? ' — kept as payable' : ''), t.desc || '', nm('cat', t.cat), nm('cat', t.sub), nm('acc', t.acc), nm('acc', t.to), nm('ppl', t.person), nm('prj', D.prjOf(t)), nm('inv', t.inv),
       M(t.amt), t.fx ? t.fx.c : '', t.fx ? num(t.fx.a) : '', t.fx ? num(t.fx.r) : t.rate ? num(t.rate) : '', t.type === 'credit_purchase' ? M(t.paid) : '', t.ref || '', t.note || '', t.st === 'R' ? 'Reversed' : isLive(t) ? 'OK' : '', t.by || '', t.id])) });
 
   // ---- Accounts
@@ -81,7 +81,7 @@ export function dataSheets(B, D, o) {
     [H('Balances as of today'), H(cur)], ['Cash', M(b.cash)], ['Bank & mobile banking', M(b.bankMfs)]].concat(
     b.walletBdt ? [['Wallets in ' + cur, M(b.walletBdt)]] : [], b.otherBdt ? [['Other accounts', M(b.otherBdt)]] : [], [[Bd('Available balance'), MB(b.liquid)]],
     fx.map(c => ['Foreign wallets — ' + c + ' ' + r2(b.foreign[c]) + ' (≈ in ' + cur + ')', M(b.foreign[c] * rateOf(B, c))]),
-    [['Deposits', M(b.dep)], ['FDR', M(b.fdr)], ['Investments (valuation)', M(b.inv)], ['Receivable — owed to me', M(b.rec)], ['Payable — I owe', M(-b.pay)], ['Credit cards', M(b.cc)], [Bd('Net worth'), MB(b.netWorth)], [],
+    [['Deposits', M(b.dep)], ['FDR', M(b.fdr)], ['Investments (valuation)', M(b.inv)], ['Receivable — owed to me', M(b.rec)], ['Payable — I owe', M(-b.pay)]], b.intPay > 0.004 ? [['Interest to give away (kept as payable)', M(-b.intPay)]] : [], [['Credit cards', M(b.cc)], [Bd('Net worth'), MB(b.netWorth)], [],
       [H('Tabs in this file'), H('What is in it')]]);
   return { summary: sum, sheets };
 }
