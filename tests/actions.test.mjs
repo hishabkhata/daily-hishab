@@ -573,3 +573,23 @@ test('Gift kinds · Sadaqah, Gift / Hadiah, Donation / Dan, Zakat — “Other�
   ok(A.editEntry(g, { type: 'gift', gk: 'zakat', date: '2026-12-06', amount: 25, acc: Cash, reason: 'kind' })); assert.equal(S.B.tx[g].gk, 'zakat');
   ok(A.editEntry(g, { type: 'gift', gk: 'other', date: '2026-12-06', amount: 25, acc: Cash, reason: 'back' })); assert.equal(S.B.tx[g].gk, 'donation', 'once changed, it cannot go back to “Other”');
 });
+
+// BUILD 32 QC — things several parts could do together that no single part may do, and settings kept under an old name
+test('QC · parts saved together cannot overdraw a loan or the interest kept as payable; tax settings made for “FDR Interest” still hold', async () => {
+  const d = n => '2041-03-' + String(n).padStart(2, '0'), Cash = acc('Cash'), who = ok(A.addPerson({ name: 'QC Parts' })).id;
+  ok(A.addEntry({ type: 'income', date: d(1), amount: 90000, acc: Cash, cat: cat('Salary', 'income') }));
+  const loan = ok(A.addLoan({ name: 'QC parts loan', type: 'received', person: who, amount: 3000, acc: Cash, date: d(1) })).id, n0 = list('tx').length;
+  // two repayments of one loan in one split: each is within the loan, together they are not
+  assert.match(A.saveParts([{ type: 'loan_repay_paid', link: loan, amount: 2000, acc: Cash, date: d(2) }, { type: 'loan_repay_paid', link: loan, amount: 2000, acc: Cash, date: d(2) }]).error, /Together the parts repay 4000 of “QC parts loan” — only 3000 is left/);
+  assert.equal(list('tx').length, n0, 'nothing was saved'); ok(A.saveParts([{ type: 'loan_repay_paid', link: loan, amount: 2000, acc: Cash, date: d(2) }, { type: 'loan_repay_paid', link: loan, amount: 1000, acc: Cash, date: d(2) }])); assert.equal(getD().loan[loan].status, 'Settled');
+  // one gift from the interest kept as payable, paid from two accounts: together not more than is kept
+  ok(A.saveParts([{ type: 'fdr_interest', link: '', amount: 500, acc: Cash, date: d(3), hold: true }])); const keep = getD().intPay;
+  assert.match(A.saveParts([{ type: 'gift', gk: 'sadaqah', amount: keep - 100, acc: Cash, date: d(4), rel: true }, { type: 'gift', gk: 'sadaqah', amount: 200, acc: acc('bKash'), date: d(4), rel: true }]).error, /Together the parts give away .* of interest is kept as payable/);
+  near(getD().intPay, keep, 'untouched'); ok(A.saveParts([{ type: 'gift', gk: 'sadaqah', amount: keep - 100, acc: Cash, date: d(4), rel: true }, { type: 'gift', gk: 'sadaqah', amount: 100, acc: Cash, date: d(4), rel: true }])); near(getD().intPay, 0, 'all given away, not a taka more');
+  // the Income Tax settings are kept by the name of the source; interest was named "FDR Interest" until build 30
+  const { taxCalc } = await import('../docs/js/taxreport.js'), row = T => taxCalc(S.B, getD(), Object.assign({ gender: 'male', age: 30, loc: 'dhaka_ctg', disabled: false, manualInv: {}, exemptions: {}, notProject: {} }, T), 2040).rows.find(r => r.key === 'Interest Received');
+  assert.ok(row({}) && row({}).on && row({}).head === 'fin', 'interest: taxed under Financial assets unless told otherwise');
+  assert.equal(row({ exemptions: { 'FDR Interest': true } }).on, false, 'left out of the tax under its old name: still left out');
+  assert.equal(row({ heads: { 'FDR Interest': 'oth' } }).head, 'oth', 'a head chosen under its old name: still that head');
+  assert.equal(row({ heads: { 'FDR Interest': 'oth', 'Interest Received': 'biz' } }).head, 'biz', 'a choice made under the new name wins');
+});

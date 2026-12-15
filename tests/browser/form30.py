@@ -43,6 +43,7 @@ def run(p, width, height, mobile):
     fig = lambda: J("const s = L.periodSummary(S.S.B, D(), '0000-01-01', '9999-12-31'), b = L.balances(S.S.B, D()); return { inc: s.inc, exp: s.exp, nw: b.netWorth, cash: D().acc[acc('Cash')], pay: D().intPay }")
     noscroll = lambda what: ok(pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), '%s: %s has no sideways scroll' % (tag, what))
     def go(page):
+        if page in ('Entries', 'Dashboard'): pg.click(('#tabs' if compact else '#snav') + ' [data-nav=%s]' % page.lower()); pg.wait_for_timeout(200); return
         if compact: pg.click('#tabs [data-a=more]'); pg.locator('.menu .btn', has_text=re.compile(r'(^|\s)' + page + '$')).click()
         else: pg.click('#snav [data-nav=%s]' % page.lower())
         pg.wait_for_timeout(150)
@@ -126,6 +127,30 @@ def run(p, width, height, mobile):
     # an ordinary gift is still an expense, and the tick is offered while something is kept
     open_add('gift'); ok(vis('rel') and not pg.is_checked(L1 + '[data-k=rel]') and '৳250' in pg.inner_text(L1 + '[data-f=rel]'), tag + ': the gift form now offers the tick (৳250), not ticked by itself')
     fill('amount', '70'); pick('acc', 'Cash'); f0 = fig(); save(); f1 = fig(); ok(abs(f1['exp'] - f0['exp'] - 70) < 0.01 and f1['pay'] == 250, tag + ': not ticked: an ordinary gift, an expense of ৳70')
+    # the entries say what they are — in the list and on their own page
+    go('Entries'); row = lambda desc: '#main .row.tx:has-text("%s")' % desc
+    ok('Kept as payable' in pg.inner_text(row('Bank interest June')) and 'From interest payable' in pg.inner_text(row('Given to the poor')) and 'payable' not in pg.inner_text(row('seed')), tag + ': in Entries the interest carries the tag “Kept as payable” and the gift “From interest payable”'); shot('65-entries-tags'); noscroll('Entries')
+    pg.click(row('Bank interest June')); pg.wait_for_timeout(350); tx = pg.inner_text(L1); ok('Counted as' in tx and 'Interest to give away' in tx and 'not income' in tx, tag + ': the interest’s page says: counted as a payable — Interest to give away, not income')
+    # editing it: the form opens on Interest Received with the tick set; it cannot go under what is given away
+    pg.click(L1 + '[data-a=editEntry]'); pg.wait_for_timeout(420)
+    ok(pg.get_attribute(L1 + '[data-seg=type] .on', 'data-v') == 'fdr_interest' and pg.is_checked(L1 + '[data-k=hold]') and pg.input_value(L1 + '[data-k=amount]') == '1250' and pg.input_value(L1 + '[data-k=link]') == '', tag + ': Edit opens it as Interest Received of a bank account, ৳1,250, “Transfer to Payable” ticked')
+    fill('amount', '900'); fill('reason', 'test'); save(); ok('already given away' in err(), tag + ': it cannot be lowered under the ৳1,000 that is given away: “%s”' % err())
+    pg.uncheck(L1 + '[data-k=hold]'); fill('amount', '1250'); save(); ok('already given away' in err(), tag + ': nor unticked'); close(); pg.wait_for_timeout(150)
+    if pg.locator('#layers .layer').count(): close()
+    pg.click(row('Given to the poor')); pg.wait_for_timeout(350); tx = pg.inner_text(L1); ok('Paid from' in tx and 'not an expense' in tx, tag + ': the gift’s page says: paid from the interest kept as payable — not an expense')
+    pg.click(L1 + '[data-a=editEntry]'); pg.wait_for_timeout(420)
+    ok(pg.is_checked(L1 + '[data-k=rel]') and '৳1,250' in pg.inner_text(L1 + '[data-f=rel]') and pg.get_attribute(L1 + '[data-seg=gk] .on', 'data-v') == 'sadaqah', tag + ': Edit opens the gift with its tick set; it may be up to ৳1,250 (the ৳250 still kept + its own ৳1,000)'); close(); pg.wait_for_timeout(150)
+    if pg.locator('#layers .layer').count(): close()
+    # one gift from it paid from two accounts: together not more than is kept
+    r = J("return A.saveParts([{ type: 'gift', gk: 'sadaqah', date: U.today(), amount: 200, acc: acc('Cash'), rel: true }, { type: 'gift', gk: 'sadaqah', date: U.today(), amount: 100, acc: acc('bKash'), rel: true }]).error || ''"); ok('only 250 of interest is kept as payable' in r and fig()['pay'] == 250, tag + ': ৳200 + ৳100 from two accounts is refused while ৳250 is kept: “%s”' % r)
+    # the Dashboard shows it among the balances
+    go('Dashboard')
+    if pg.get_attribute('[data-a=balToggle]', 'data-on') == '0': pg.click('[data-a=balToggle]'); pg.wait_for_timeout(250)
+    k = pg.locator('#main .kw:has(.l:text-is("Interest to give away"))'); ok(k.count() == 1 and '৳250' in k.inner_text() and 'not your income' in k.inner_text(), tag + ': the Dashboard’s balances have a box “Interest to give away ৳250”'); shot('66-dashboard-interest'); noscroll('Dashboard')
+    # a deposit's own page records interest too
+    go('Accounts'); pg.click('#main [data-a=saving][data-coll=dep]'); pg.wait_for_timeout(350); ok('Interest received' in pg.inner_text(L1) and '৳500' in pg.inner_text(L1) and pg.is_visible(L1 + '[data-a=addEntry][data-type=fdr_interest]'), tag + ': the deposit’s page shows “Interest received ৳500” and has “Record interest”')
+    pg.click(L1 + '[data-a=addEntry][data-type=fdr_interest]'); pg.wait_for_timeout(420); ok(pg.get_attribute(L1 + '[data-seg=type] .on', 'data-v') == 'fdr_interest' and pg.input_value(L1 + '[data-k=link]') == J("return S.list('dep').find(d => d.name === 'Islami DPS').id"), tag + ': it opens Interest Received with that deposit chosen'); close(); pg.wait_for_timeout(150)
+    while pg.locator('#layers .layer').count(): close()
     # (d) the interest cannot be reversed from under the gift
     r = J("const t = S.list('tx').find(x => x.desc === 'Bank interest June'); return A.reverseEntry(t.id).error || ''"); ok('already given away' in r, tag + ': the interest entry cannot be reversed while its money is given away: “%s”' % r)
     # give the rest: the payable is gone from Accounts and the gift form

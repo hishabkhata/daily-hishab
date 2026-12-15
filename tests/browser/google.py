@@ -344,6 +344,12 @@ with sync_playwright() as p:
     G['lic']['DH-APPK-EY00-0000-0001'] = None; P4.fill(L + '[data-k=key]', 'DH-APPK-EY00-0000-0001'); P4.click(L + '[data-go]'); P4.wait_for_selector('#toast :text("Pro is active")', timeout=8000)
     ok(plan_of(P4) == 'pro' and 'License Key active for other@gmail.com' in P4.inner_text('#main'), 'a License Key typed inside the app activates Pro there too')
 
+    # Google Play that never answers (an old Chrome, a phone without Play services) must not hold the app or the upgrade box
+    P5 = device(b, PLAYCFG, init="window.getDigitalGoodsService = () => new Promise(() => {});"); t0 = time.time(); start(P5, 'slow@gmail.com'); ok(P5.is_visible('#app') and time.time() - t0 < 20, 'Google Play does not answer: the app opens all the same')
+    more(P5, 'Settings'); P5.click('[data-a=upgrade]'); P5.wait_for_selector(L + '[data-k=key]', state='visible', timeout=9000)
+    ok(not P5.locator(L + '[data-fa=buy]:visible').count() and P5.is_visible(L + '[data-go]') and 'Problem with your key? Contact support' in P5.inner_text(L), '… and after a few seconds the upgrade box gives up on Google Play and shows the key box, so a key can still be typed')
+    P5.click(L + '.xbtn'); P5.wait_for_timeout(200); t1 = time.time(); P5.click('[data-a=upgrade]'); P5.wait_for_selector(L + '[data-k=key]', state='visible', timeout=3000); ok(time.time() - t1 < 2.5, 'opened again, it does not wait for Google Play a second time')
+
     # outside the app: a browser
     W = device(b, dict(PLAYCFG, ADS={'FREE_APP_ONLY': False}), width=1280); sign_in(W, 'web@gmail.com'); W.wait_for_selector('#gPin'); ok('WhatsApp 01700000000' in W.inner_text('.gcard'), 'in a browser the set-up screen says how to get a key (UPGRADE_HELP)')
     W.fill('#gPin', '11111'); W.fill('#gPin2', '11111'); W.click('[data-g=create]'); W.wait_for_selector('#app:not([hidden])'); W.click('#snav [data-nav=settings]'); W.wait_for_timeout(150)

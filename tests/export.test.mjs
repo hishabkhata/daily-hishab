@@ -68,3 +68,19 @@ test('backups: the week and the month a day belongs to, and how many of each kin
   globalThis.DH_CONFIG = { BACKUP: { DAILY_KEEP: 7, WEEKLY_KEEP: 4, MONTHLY_KEEP: 12, MANUAL_KEEP: 5 } }; assert.deepEqual(backupKeep(), { daily: 7, weekly: 4, monthly: 12, manual: 5, auto: 10 }, 'config.js decides');
   globalThis.DH_CONFIG = {};
 });
+
+// BUILD 33 — interest: of a deposit too, kept as a payable, given away
+test('Excel: interest of a deposit is in its column; interest kept as payable and the gift from it are named; the payable is in the summary', () => {
+  const Cash = id('acc', 'Cash'), day = '2026-12-10';
+  const dep = S.B.tx[ok(A.saveParts([{ type: 'new_deposit', name: 'XL DPS', amount: 5000, acc: Cash, date: day }])).ids[0]].link;
+  ok(A.saveParts([{ type: 'fdr_interest', link: dep, amount: 250, acc: Cash, date: day }]));
+  ok(A.saveParts([{ type: 'fdr_interest', link: '', amount: 400, acc: Cash, date: day, hold: true, desc: 'XL held' }]));
+  ok(A.addEntry({ type: 'gift', gk: 'sadaqah', amount: 150, acc: Cash, date: day, rel: true, desc: 'XL given' }));
+  const out = dataSheets(S.B, getD(), { today: '2026-12-14', by: 'Test', period: 'All' }), tab = n => out.sheets.find(s => s.name === n).rows, val = c => (c && typeof c === 'object' ? c.v : c);
+  const head = tab('Deposits & FDR')[0].map(val), row = tab('Deposits & FDR').find(r => val(r[0]) === 'XL DPS').map(val);
+  assert.equal(row[head.indexOf('Interest received')], 250, 'a deposit\'s interest is in the column (it was filled for an FDR only)');
+  const type = desc => val(tab('Entries').find(r => r.map(val).indexOf(desc) >= 0)[1]);
+  assert.equal(type('XL held'), 'Interest Received — kept as payable'); assert.equal(type('XL given'), 'Sadaqah (Gift & Donation) — from interest payable');
+  const sum = (out.summary || []).map(r => (r || []).map(val)), line = sum.find(r => r[0] === 'Interest to give away (kept as payable)');
+  assert.ok(line && line[1] === -250, 'the summary lists what is still to give away, as a minus: ' + JSON.stringify(line));
+});
