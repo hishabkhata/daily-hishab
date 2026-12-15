@@ -111,10 +111,9 @@ def run(p, width, height, mobile, theme=''):
         ('Pay Bill', ['pay_bill'], lambda: (fill('amount', 900), pick('acc', 'Cash'), pick('cat', 'Utilities'))),
         ('Buy on Credit', ['credit_purchase'], lambda: (fill('amount', 3000), fill('paid', 1000), pick('acc', 'Cash'), pick('person', 'QC Store'), pick('cat', 'Shopping'))),
         ('Sadaqah', ['gift'], lambda: (fill('amount', 100), pick('acc', 'Cash'))),
-        ('Gift', ['gift'], lambda: (fill('amount', 100), pick('acc', 'Cash'))),
+        ('Gift / Hadiah', ['gift'], lambda: (fill('amount', 100), pick('acc', 'Cash'))),
         ('Donation / Dan', ['gift'], lambda: (fill('amount', 100), pick('acc', 'Cash'))),
         ('Zakat', ['gift'], lambda: (fill('amount', 100), pick('acc', 'Cash'))),
-        ('Other Gift', ['gift'], lambda: (fill('amount', 100), pick('acc', 'Cash'))),
         ('Advance Payment', ['advance_payment'], lambda: (fill('amount', 700), pick('acc', 'Cash'), pick('person', 'QC Rafiq'))),
         ('Loan Given', ['loan_given'], lambda: (pick('person', 'QC Rafiq'), fill('amount', 5000), pick('acc', 'Cash'), fill('name', 'QC loan out'))),
         ('Loan Received', ['loan_received'], lambda: (pick('person', 'QC Lender'), fill('amount', 8000), pick('acc', 'Cash'), fill('name', 'QC loan in'))),
@@ -126,7 +125,7 @@ def run(p, width, height, mobile, theme=''):
         ('New Deposit', ['new_deposit'], lambda: (fill('name', 'QC DPS'), fill('amount', 6000), pick('acc', 'Cash'))),
         ('New FDR', ['new_fdr'], lambda: (fill('name', 'QC FDR'), fill('amount', 30000), pick('acc', 'QC Bank'))),
         ('Withdraw Deposit / FDR', ['deposit_withdrawal'], lambda: (link_by('QC DPS'), fill('amount', 6200), pick('acc', 'Cash'))),
-        ('FDR Interest', ['fdr_interest'], lambda: (link_by('QC FDR'), fill('amount', 800), pick('acc', 'QC Bank'))),
+        ('Interest Received', ['fdr_interest'], lambda: (link_by('QC FDR'), fill('amount', 800), pick('acc', 'QC Bank'))),
         ('Adjustment', ['adjustment'], lambda: (fill('amount', -50), pick('acc', 'Cash'))),
     ]
     for label, types, do in steps:
@@ -136,7 +135,7 @@ def run(p, width, height, mobile, theme=''):
         except Exception as e: ok(False, '%s: Quick Entry → %s: the form could not be filled (%s)' % (tag, label, str(e).split('\n')[0][:160])); close_layers(); continue
         save_as(label, types)
     gk = J("return Object.values(S.S.B.tx).filter(t => !t.d && t.type === 'gift').sort((x, y) => (x.at || 0) - (y.at || 0)).map(t => t.gk)")
-    ok(gk == ['sadaqah', 'gift', 'donation', 'zakat', 'other'], tag + ': each gift tile saved its own kind (%s)' % ', '.join(gk))
+    ok(gk == ['sadaqah', 'gift', 'donation', 'zakat'], tag + ': each gift tile saved its own kind (%s)' % ', '.join(gk))
     # Set-off (No Cash): QC Rafiq owes ৳1,000 of dues and ৳4,000 of the loan; I owe him ৳600
     J("A.addEntry({ type: 'add_payable', date: (await import('./js/util.js')).today(), amount: 600, person: id('ppl', 'QC Rafiq') })")
     tile('Set-off (No Cash)')
@@ -156,7 +155,7 @@ def run(p, width, height, mobile, theme=''):
       return { cash: d.acc[id('acc', 'Cash')], bank: d.acc[id('acc', 'QC Bank')], rafiq: [o('QC Rafiq').recv, o('QC Rafiq').pay], store: [o('QC Store').recv, o('QC Store').pay], lender: [o('QC Lender').recv, o('QC Lender').pay],
         inv: b.inv, dep: b.dep, fdr: b.fdr, net: b.netWorth, finite: Object.values(d.acc).every(Number.isFinite) && Number.isFinite(b.netWorth) };""")
     # Cash: 100000 +50000 −1200 −10000 +2000 −1500 −900 −1000 −500 −700 −5000 +8000 +1000 −2000 −20000 +1500 +5000 −6000 +6200 −50
-    ok(f['cash'] == 124850 and f['bank'] == 50000 + 10000 - 30000 + 800, tag + ': Cash is ৳1,24,850 and the bank ৳30,800 — every type moved money the right way (cash %s, bank %s)' % (f['cash'], f['bank']))
+    ok(f['cash'] == 124950 and f['bank'] == 50000 + 10000 - 30000 + 800, tag + ': Cash is ৳1,24,950 and the bank ৳30,800 — every type moved money the right way (cash %s, bank %s)' % (f['cash'], f['bank']))
     # Rafiq: due 3000 − 2000 received = 1000, loan 5000 − 1000 = 4000 → owes 5000; I owed 600; set-off 600 → owes 4400, I owe 0
     ok(f['rafiq'] == [4400, 0], tag + ': QC Rafiq owes ৳4,400 and is owed nothing after the set-off (%s)' % f['rafiq'])
     # Store: payable 4000 − 1500 paid + 2000 bought on credit = 4500

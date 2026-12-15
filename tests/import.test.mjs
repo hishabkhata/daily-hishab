@@ -67,7 +67,8 @@ test('fees are sorted the same way (charge on income / withdrawal charge / cost)
 test('income for tax (per source, per project, withdrawal charges) equals the old Tax page', () => {
   const mine = taxNet(B, D, '2026-07-01', '2027-06-30');
   near(mine.wd, C.tax.wd, 'withdrawal charges');
-  Object.keys(C.tax.cats).forEach(k => { near((mine.cats[k] || {}).inc || 0, C.tax.cats[k].inc, k + ' income'); near((mine.cats[k] || {}).chg || 0, C.tax.cats[k].chg, k + ' charges'); });
+  const now = k => (k === 'FDR Interest' ? 'Interest Received' : k);       // build 30: interest is of any deposit or account, so the type is named “Interest Received”
+  Object.keys(C.tax.cats).forEach(k => { near((mine.cats[now(k)] || {}).inc || 0, C.tax.cats[k].inc, k + ' income'); near((mine.cats[now(k)] || {}).chg || 0, C.tax.cats[k].chg, k + ' charges'); });
   Object.keys(C.tax.projects).forEach(k => ['inc', 'cost', 'chg'].forEach(f => near(mine.projects[k][f], C.tax.projects[k][f], 'project ' + k + ' ' + f)));
   assert.equal(Object.keys(mine.projects).length, Object.keys(C.tax.projects).length);
   assert.deepEqual(unassignedCosts(B, D, '2026-07-01', '2027-06-30').map(x => x.t.id).sort(), C.unassigned.map(x => x.id).sort());

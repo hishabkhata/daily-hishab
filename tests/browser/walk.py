@@ -142,13 +142,13 @@ def run(p, width, height, mobile):
        tag + ': Quick Entry opens: now that tab runs into the card')
     # build 25 · Quick Entry is sorted as the + button (Add Entry) is, and nothing of it is missing: every kind of Gift & Donation,
     # a set-off (no cash) and the Shopping List are tiles too
-    ok(tiles() == ['Income', 'Expense', 'Buy on Credit', 'Sadaqah', 'Gift', 'Donation / Dan', 'Zakat', 'All entries'] and rows() == (2 if width < 1024 else 1), tag + ': Quick Entry shows eight tiles, in the order of Add Entry: Income, Expense (and on credit), then Gift & Donation by kind'); shot('05c-quick-entry')
+    ok(tiles() == ['Income', 'Expense', 'Buy on Credit', 'Sadaqah', 'Gift / Hadiah', 'Donation / Dan', 'Zakat', 'All entries'] and rows() == (2 if width < 1024 else 1), tag + ': Quick Entry shows eight tiles, in the order of Add Entry: Income, Expense (and on credit), then Gift & Donation by kind'); shot('05c-quick-entry')
     pg.click('.qs .qm'); pg.wait_for_timeout(300); n_all = pg.locator('.qs .q').count()
-    ok(n_all == 30 and pg.locator('.qs .qm').count() == 0 and pg.locator('#layers .layer').count() == 0, tag + ': "All entries" gives its place to the rest: every way to record something, 30 tiles, no "Show less" tile'); noscroll('Dashboard, all entries'); shot('05d-quick-entry-all')
-    ok(tiles()[:7] == ['Income', 'Expense', 'Buy on Credit', 'Sadaqah', 'Gift', 'Donation / Dan', 'Zakat'] and tiles()[7:] == ['Other Gift', 'Transfer', 'Loan Given', 'Loan Received', 'Loan Repaid to Me', 'Repay a Loan', 'Pay Bill', 'Make Payment', 'Receive Payment', 'Advance Payment', 'Add Payable', 'Add Receivable', 'Set-off (No Cash)',
-                           'New Investment', 'Profit Received', 'Capital Withdrawal', 'New Deposit', 'New FDR', 'Withdraw Deposit / FDR', 'FDR Interest', 'Adjustment', 'Opening Balance', 'Shopping List'],
+    ok(n_all == 29 and pg.locator('.qs .qm').count() == 0 and pg.locator('#layers .layer').count() == 0, tag + ': "All entries" gives its place to the rest: every way to record something, 29 tiles, no "Show less" tile'); noscroll('Dashboard, all entries'); shot('05d-quick-entry-all')
+    ok(tiles()[:7] == ['Income', 'Expense', 'Buy on Credit', 'Sadaqah', 'Gift / Hadiah', 'Donation / Dan', 'Zakat'] and tiles()[7:] == ['Transfer', 'Loan Given', 'Loan Received', 'Loan Repaid to Me', 'Repay a Loan', 'Pay Bill', 'Make Payment', 'Receive Payment', 'Advance Payment', 'Add Payable', 'Add Receivable', 'Set-off (No Cash)',
+                           'New Investment', 'Profit Received', 'Capital Withdrawal', 'New Deposit', 'New FDR', 'Withdraw Deposit / FDR', 'Interest Received', 'Adjustment', 'Opening Balance', 'Shopping List'],
        tag + ': the new rows go on in the same order: Transfer, Loans & Repayment, Bill & Payments (with Set-off), Investment & Returns, Deposits & FDR, Adjustment, Shopping List')
-    want = ['income', 'expense', 'expense', 'gift:sadaqah', 'gift:gift', 'gift:donation', 'gift:zakat', 'gift:other', 'transfer', 'loan_given', 'loan_received', 'loan_repay_received', 'loan_repay_paid', 'pay_bill', 'make_payment', 'receive_payment', 'advance_payment', 'add_payable', 'add_receivable', 'SETOFF',
+    want = ['income', 'expense', 'expense', 'gift:sadaqah', 'gift:gift', 'gift:donation', 'gift:zakat', 'transfer', 'loan_given', 'loan_received', 'loan_repay_received', 'loan_repay_paid', 'pay_bill', 'make_payment', 'receive_payment', 'advance_payment', 'add_payable', 'add_receivable', 'SETOFF',
             'new_investment', 'profit_received', 'capital_withdrawal', 'new_deposit', 'new_fdr', 'deposit_withdrawal', 'fdr_interest', 'adjustment', 'opening_balance', 'SHOP']
     got = []; on = lambda seg, v: 'on' in (pg.get_attribute('.layer:last-child [data-seg=%s] [data-v=%s]' % (seg, v), 'class') or '')
     for i in range(n_all):
@@ -158,7 +158,7 @@ def run(p, width, height, mobile):
         if want[i] == 'SHOP':                    # the Shopping page (the last tile)
             got.append('SHOP' if pg.text_content('#title') == 'Shopping List' and pg.locator('#layers .layer').count() == 0 else '?'); nav('dashboard'); continue
         ty = typ_now() if pg.locator('.layer:last-child [data-fa=pickKind]').count() else '?'
-        if ty == 'gift': ty = 'gift:' + ''.join(k for k in ['sadaqah', 'gift', 'donation', 'zakat', 'other'] if on('gk', k))       # the kind that is chosen in the form
+        if ty == 'gift': ty = 'gift:' + ''.join(k for k in ['sadaqah', 'gift', 'donation', 'zakat'] if on('gk', k))       # the kind that is chosen in the form
         if i == 1: ty = ty if on('ek', 'paid') else 'not paid now'
         if i == 2: ty = ty if on('ek', 'credit') else 'not on credit'
         got.append(ty); pg.click('.layer:last-child .xbtn')
@@ -780,7 +780,7 @@ def run(p, width, height, mobile):
     pid = J("const p = A.addPerson({ name: 'QC Many' }).id; A.addLoan({ name: 'QC borrowed', type: 'received', person: p, amount: 3000, acc: acc('Cash'), date: U.today() }); return p")
     open_add('Expense'); typ('make_payment'); fill('amount', '10000'); pick('acc', 'Cash'); pick('person', 'QC Many'); fill('desc', 'QC many purposes'); pg.wait_for_timeout(100)
     ok(pg.is_checked(L1 + '[data-k=onPerson]') and pg.is_disabled(L1 + '[data-k=onPerson]'), tag + ': a payment is about a person: the person box is open from the start')
-    fill('al_l0', '3000'); pg.click(L1 + '[data-fa=addRest]'); pg.wait_for_timeout(80); fill('ra1', '5000'); pg.select_option(L1 + '[data-k=rk1]', 'loan'); pg.wait_for_timeout(80)
+    fill('al_l0', '3000'); pg.click(L1 + '[data-fa=addRest]:visible'); pg.wait_for_timeout(80); fill('ra1', '5000'); pg.select_option(L1 + '[data-k=rk1]', 'loan'); pg.wait_for_timeout(80)
     ok(num(pg.input_value(L1 + '[data-k=al_new]')) == 7000 and '৳2,000' in pg.inner_text(L1 + '[data-f=al_kind] .hint') and vis('rl1'), tag + ': + at “The rest goes to” adds a purpose: of the ৳7,000 rest, ৳5,000 is a new loan and ৳2,000 stays an expense'); shot('42-form-purposes')
     pg.click(L1 + '[data-fa=addAcc]'); pg.wait_for_timeout(60); pick('ma_a1', 'bKash'); fill('ma_m1', '5000'); save()
     parts = J("return S.list('tx').filter(t => t.grp && (t.desc === 'QC many purposes' || /QC borrowed|Loan to QC Many/.test(t.desc))).map(t => [t.type, t.amt, S.get('acc', t.acc).name]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])")
@@ -788,7 +788,7 @@ def run(p, width, height, mobile):
        tag + ': ৳10,000 from two accounts = a ৳5,000 new loan from Cash (a loan comes whole from one account), and the ৳3,000 loan repayment + ৳2,000 expense from bKash — %s' % parts)
     # Gift & Donation
     a0 = allT(); open_add('Expense'); typ('gift'); pg.wait_for_timeout(80)
-    ok([o.strip() for o in pg.locator(L1 + '[data-seg=gk] button').all_inner_texts()] == ['Sadaqah', 'Gift', 'Donation / Dan', 'Zakat', 'Other'], tag + ': the type “Gift & Donation” has its kinds: Sadaqah, Gift, Donation / Dan, Zakat, Other')
+    ok([o.strip() for o in pg.locator(L1 + '[data-seg=gk] button').all_inner_texts()] == ['Sadaqah', 'Gift / Hadiah', 'Donation / Dan', 'Zakat'], tag + ': the type “Gift & Donation” has its kinds: Sadaqah, Gift / Hadiah, Donation / Dan, Zakat')
     pg.click(L1 + '[data-seg=gk] [data-v=zakat]'); fill('amount', '2500'); pick('acc', 'Cash'); pg.wait_for_timeout(60); ok('rebate' in pg.inner_text(L1 + '[data-f=gk] .hint'), tag + ': a Zakat: the form says it is an expense that the tax report offers for the rebate'); shot('43-form-gift'); save()
     a1 = allT(); g = J("const t = S.list('tx').filter(x => x.type === 'gift').pop(); return [t.gk, t.desc, t.amt]")
     ok(g == ['zakat', 'Zakat', -2500] and abs(a1['exp'] - a0['exp'] - 2500) < 0.01 and abs(a1['nw'] - a0['nw'] + 2500) < 0.01, tag + ': it is saved with its kind and counted as an expense')

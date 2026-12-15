@@ -16,7 +16,8 @@ def ok(c, m):
 def num(s): return float(re.sub(r'[^\d.\-−]', '', s).replace('−', '-') or 0)
 
 # ------------------------------------------------------------------ the pretend Google
-G = {'files': {}, 'seq': 0, 'user': None, 'lic': {'DH-GOOD-KEY1-AAAA-BBBB': None}, 'expired': set(), 'calls': {'refresh': 0}, 'mails': [], 'old_registry': False}
+G = {'files': {}, 'seq': 0, 'user': None, 'lic': {'DH-GOOD-KEY1-AAAA-BBBB': None}, 'expired': set(), 'calls': {'refresh': 0}, 'mails': [], 'old_registry': False,
+     'play': {}, 'play_down': False, 'play_calls': []}      # build 30: the purchase tokens Google Play issued (token -> the Google account that claimed it)
 CORS = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS'}
 sub_of = lambda email: 'sub-' + hashlib.md5(email.encode()).hexdigest()[:10]
 def reply(route, obj, status=200): route.fulfill(status=status, headers=dict(CORS, **{'Content-Type': 'application/json'}), body=json.dumps(obj))
@@ -27,13 +28,14 @@ def google_auth(route):
 def registry(route):
     r = json.loads(route.request.post_data or '{}'); a = r.get('action')
     pro = lambda sub: any(v == sub for v in G['lic'].values())
+    lic = lambda sub: dict({'pro': pro(sub)}, **({'licenseId': 'P261215-ABCD1234' if any(k.startswith('PLAY:') for k, v in G['lic'].items() if v == sub) else 'L1'} if pro(sub) else {}))   # as the real Registry: Pro comes with its licence id
     if a == 'token':
         email = r['code'].split(':', 1)[1]; sub = sub_of(email); G['seq'] += 1
         return reply(route, {'ok': True, 'access_token': 'AT:%s:%d' % (email, G['seq']), 'expires_in': 3600, 'refresh_token': 'RT:' + email, 'id_token': 'ID:' + email, 'scope': 'openid email https://www.googleapis.com/auth/drive.file',
-                             'user': {'sub': sub, 'email': email, 'name': email.split('@')[0].title(), 'picture': ''}, 'license': {'pro': pro(sub)}})
+                             'user': {'sub': sub, 'email': email, 'name': email.split('@')[0].title(), 'picture': ''}, 'license': lic(sub)})
     if a == 'refresh':
         email = r['refresh_token'].split(':', 1)[1]; G['seq'] += 1; G['calls']['refresh'] += 1
-        return reply(route, {'ok': True, 'access_token': 'AT:%s:%d' % (email, G['seq']), 'expires_in': 3600, 'id_token': 'ID:' + email, 'license': {'pro': pro(sub_of(email))}})
+        return reply(route, {'ok': True, 'access_token': 'AT:%s:%d' % (email, G['seq']), 'expires_in': 3600, 'id_token': 'ID:' + email, 'license': lic(sub_of(email))})
     if a == 'check': return reply(route, {'ok': True, 'pro': r.get('stamp') == 'L1.' + r.get('bookId', '') and pro(sub_of('owner@gmail.com'))})
     email = (r.get('idToken') or ':').split(':', 1)[1]; sub = sub_of(email)
     if a == 'activate':
@@ -41,6 +43,12 @@ def registry(route):
         if k not in G['lic']: return reply(route, {'ok': False, 'error': 'This License Key is not valid'})
         if G['lic'][k] and G['lic'][k] != sub: return reply(route, {'ok': False, 'error': 'This License Key is already activated with another Google account'})
         G['lic'][k] = sub; return reply(route, {'ok': True, 'pro': True, 'licenseId': 'L1'})
+    if a == 'play':                                       # the Registry of build 30: a Google Play purchase token -> Pro for this Google account
+        tk = r.get('purchaseToken', ''); G['play_calls'].append((email, tk, r.get('productId')))
+        if G['play_down']: return reply(route, {'ok': False, 'error': 'The licence server cannot read Google Play purchases yet (service account). Your payment is safe — try again later.', 'code': 'PLAY_AUTH'})
+        if tk not in G['play']: return reply(route, {'ok': False, 'error': 'Google Play does not know this purchase', 'code': 'INVALID_PURCHASE'})
+        if G['play'][tk] and G['play'][tk] != sub: return reply(route, {'ok': False, 'error': 'This Google Play purchase already belongs to another Google account. Sign in to Daily Hishab with that account.', 'code': 'ALREADY_ACTIVATED'})
+        G['play'][tk] = sub; G['lic']['PLAY:' + tk] = sub; return reply(route, {'ok': True, 'pro': True, 'licenseId': 'P261215-ABCD1234', 'acknowledged': True, 'source': 'play'})
     if a == 'stamp': return reply(route, {'ok': True, 'stamp': 'L1.' + r['bookId']}) if pro(sub) else reply(route, {'ok': False, 'error': 'not activated'})
     if a == 'lookup': return reply(route, {'ok': True, 'pro': pro(sub)})
     if a == 'mailme' and not G['old_registry']:          # the Registry of build 29: a note to the caller's own address, with the link
@@ -106,10 +114,11 @@ def config(over):
         if isinstance(v, dict): c[k].update(v)
         else: c[k] = v
     return 'window.DH_CONFIG = ' + json.dumps(c) + ';'
-def device(browser, over={}, width=390):
+def device(browser, over={}, width=390, init=None):
     ctx = browser.new_context(viewport={'width': width, 'height': 844}, has_touch=width < 700, is_mobile=width < 700, accept_downloads=True, service_workers='block')
     ctx.route('**/config.js', lambda r: r.fulfill(status=200, headers={'Content-Type': 'application/javascript'}, body=config(over)))
     ctx.route('https://accounts.google.com/**', google_auth); ctx.route('https://registry.test/**', registry); ctx.route('https://www.googleapis.com/**', drive); ctx.route('https://apis.google.com/**', lambda r: r.abort())   # Google's own file picker is not simulated
+    if init: ctx.add_init_script(init)
     pg = ctx.new_page(); pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' and '401' not in m.text and '404' not in m.text else None); pg.on('pageerror', lambda e: errs.append('PAGEERROR ' + str(e)))
     return pg
 def sign_in(pg, email, url=URL):
@@ -274,6 +283,79 @@ with sync_playwright() as p:
     G['old_registry'] = True; more(A, 'Settings'); A.click('[data-a=bkOpen]'); A.click('.bkc [data-a=repList]'); A.wait_for_selector('.layer:last-child [data-a=repNow]'); A.click('.layer:last-child [data-a=repNow]'); A.wait_for_selector('#toast :text("Report saved")')
     until(A, lambda: 'no e-mail to you' in A.inner_text('.layer:last-child')); ok(len(reports()) == 1 and 'no e-mail to you' in A.inner_text('.layer:last-child') and len([m for m in G['mails'] if m['via'] == 'drive']) == 2 and len([m for m in G['mails'] if m['via'] == 'registry']) == 1, 'with an older Registry the report is still there and sent to the other Admin; the app says no e-mail went to the owner')
     G['old_registry'] = False; A.click('.layer:last-child .xbtn')
+
+    print('== Build 30: Pro with Google Play inside the Android app; a License Key and WhatsApp outside it ==')
+    PLAYCFG = {'PLAY_PRODUCT_ID': 'pro_lifetime', 'WHATSAPP': '+880 1700-000000', 'ADS': {'FREE_APP_ONLY': True}}
+    # Google Play as Chrome gives it to a page inside the Android app (a Trusted Web Activity): the Digital Goods API and the
+    # payment method "https://play.google.com/billing". What the phone's Play account owns is kept across reloads.
+    def play_js(token): return """(() => { const K = '__play_owned', get = () => JSON.parse(localStorage.getItem(K) || '[]');
+      window.__play = { token: '%s', mode: 'buy', shown: 0, done: [], req: null, get owned() { return get(); } };
+      window.getDigitalGoodsService = async m => { if (m !== 'https://play.google.com/billing') throw new Error('unsupported'); return {
+        getDetails: async ids => ids.filter(i => i === 'pro_lifetime').map(i => ({ itemId: i, title: 'Daily Hishab Pro', description: '', price: { currency: 'BDT', value: '499.00' } })),
+        listPurchases: async () => get().map(t => ({ itemId: 'pro_lifetime', purchaseToken: t })) }; };
+      window.PaymentRequest = class { constructor(methods, details) { window.__play.req = { methods, details }; }
+        async show() { const P = window.__play; P.shown++; if (P.mode === 'cancel') { const e = new Error('closed'); e.name = 'AbortError'; throw e; } if (P.mode === 'owned') throw new Error('You already own this item');
+          localStorage.setItem(K, JSON.stringify(get().concat([P.token]))); return { details: { purchaseToken: P.token }, complete: async r => { P.done.push(r); } }; } }; })();""" % token
+    def start(pg, email, url=URL + '?twa=secretword'):
+        sign_in(pg, email, url); pg.wait_for_selector('#gPin'); G['setup_key_box'] = pg.locator('#gKey').count(); pg.fill('#gPin', '11111'); pg.fill('#gPin2', '11111'); pg.click('[data-g=create]'); pg.wait_for_selector('#app:not([hidden])'); wait_synced(pg)
+    L = '.layer:last-child '; plan_of = lambda pg: pg.evaluate("import('./js/account.js').then(a => a.plan())"); loc = lambda pg, k: pg.evaluate("k => import('./js/store.js').then(s => s.local(k) || null)", k)
+
+    # inside the Android app
+    T1 = 'play-token-of-buyer-0001'; G['play'][T1] = None
+    P1 = device(b, PLAYCFG, init=play_js(T1)); start(P1, 'buyer@gmail.com'); more(P1, 'Settings')
+    ok(G['setup_key_box'] == 0, 'inside the Android app the set-up screen has no License Key box (a key is typed later, under Upgrade to Pro)')
+    m = P1.inner_text('#main'); ok('Free — with ads' in m and 'Buy a key' not in m and '01700000000' not in m, 'inside the Android app, Settings says nothing about where a License Key is bought')
+    sup = [urllib.parse.unquote(a) for a in P1.eval_on_selector_all('#main a[href*="wa.me"]', 'els => els.map(e => e.href)')]
+    ok('Help & support' in m and 'Contact support on WhatsApp' in m and len(sup) == 1 and sup[0].startswith('https://wa.me/8801700000000?text=') and 'I need help with Daily Hishab' in sup[0] and 'buyer@gmail.com' in sup[0] and not re.search(r'pro\b|licen|key|buy|bkash|nagad', sup[0].split('text=')[1].split('My Google account')[0], re.I), 'Settings → Help & support opens WhatsApp as support: “I need help with Daily Hishab” and the Google e-mail — no word of Pro, a key or buying — %s' % sup)
+    P1.click('[data-a=upgrade]'); P1.wait_for_selector(L + '[data-fa=buy]'); t = P1.inner_text(L)
+    ok('Buy Pro' in t and '৳499' in t and 'not a subscription' in t and 'buyer@gmail.com' in t, 'the upgrade box offers “Buy Pro” with the price Google Play gives (৳499) — %s' % P1.inner_text(L + '[data-fa=buy]').strip())
+    ok('WhatsApp' not in t and '01700000000' not in t and not P1.locator(L + 'a[href*="wa.me"]:visible').count() and not P1.locator(L + 'a[href^=http]:visible').count(), 'and no word or link about buying a key anywhere else (Google Play’s payments rule)')
+    ok(not P1.is_visible(L + '[data-k=key]') and P1.is_visible(L + '[data-fa=showKey]') and P1.inner_text(L + '[data-fa=showKey]').strip() == 'I have a License Key' and not P1.is_visible(L + '[data-go]'), 'Google Play is the main way: the key box is not shown, only a small link “I have a License Key” (and no Activate button yet)'); P1.wait_for_timeout(450); shot(P1, 'g10-upgrade-in-app')
+    bb, kb = P1.locator(L + '[data-fa=buy]').bounding_box(), P1.locator(L + '[data-fa=showKey]').bounding_box(); ok(kb['y'] > bb['y'] + bb['height'] and kb['height'] < bb['height'] and P1.evaluate("parseFloat(getComputedStyle(document.querySelector('.layer:last-child [data-fa=showKey]')).fontSize)") <= 13, 'the link is under the Buy button, and small')
+    P1.evaluate("window.__play.mode = 'cancel'"); P1.click(L + '[data-fa=buy]'); P1.wait_for_timeout(400)
+    ok(P1.evaluate("window.__play.shown") == 1 and not (P1.text_content(L + '.ferr') or '').strip() and plan_of(P1) == 'free' and not G['play_calls'], 'Google Play’s sheet closed without paying: nothing happens, nothing is asked of the server')
+    # paid, but the licence server cannot confirm it now: the purchase is not lost
+    G['play_down'] = True; P1.evaluate("window.__play.mode = 'buy'"); P1.click(L + '[data-fa=buy]'); P1.wait_for_timeout(700); e = P1.text_content(L + '.ferr') or ''
+    ok('tries again each time it is opened' in e and plan_of(P1) == 'free' and loc(P1, 'playTodo') == T1 and P1.evaluate("window.__play.done") == ['fail'], 'paid while the licence server cannot confirm: the app says the payment is not lost and keeps the purchase to try again')
+    rq = P1.evaluate("window.__play.req"); ok(rq['methods'][0]['supportedMethods'] == 'https://play.google.com/billing' and rq['methods'][0]['data'] == {'sku': 'pro_lifetime'} and G['play_calls'][-1] == ('buyer@gmail.com', T1, 'pro_lifetime'), 'the purchase goes through Google Play’s own payment method, for the product of config.js, and its token is sent with the Google identity')
+    G['play_down'] = False; P1.reload(); P1.wait_for_selector('#app:not([hidden])'); P1.wait_for_selector('#toast :text("Pro is back")', timeout=8000)
+    ok(plan_of(P1) == 'pro' and loc(P1, 'playTodo') is None and G['play'][T1] == sub_of('buyer@gmail.com'), 'at the next start it is confirmed by itself: Pro, with a note that the Google Play purchase was found')
+    until(P1, lambda: P1.is_hidden('#adz')); more(P1, 'Settings'); ok('Pro — no ads' in P1.inner_text('#main') and 'Bought with Google Play' in P1.inner_text('#main') and P1.is_hidden('#adz'), 'Settings: “Pro — no ads · Bought with Google Play”, and the ads are gone')
+    # the plain case: buy -> Pro at once
+    T2 = 'play-token-of-buyer-0002'; G['play'][T2] = None
+    P2 = device(b, PLAYCFG, init=play_js(T2)); start(P2, 'buyer2@gmail.com'); ok(P2.is_visible('#adz'), 'another Free account inside the app: ads'); more(P2, 'Settings'); P2.click('[data-a=upgrade]'); P2.wait_for_selector(L + '[data-fa=buy]'); P2.click(L + '[data-fa=buy]')
+    P2.wait_for_selector('#toast :text("Pro is active")', timeout=8000); P2.wait_for_timeout(300)
+    ok(plan_of(P2) == 'pro' and P2.evaluate("window.__play.done") == ['success'] and not P2.locator('#layers .layer').count() and 'Bought with Google Play' in P2.inner_text('#main') and P2.is_hidden('#adz'), 'Buy Pro → paid → Pro at once: the box closes, Settings shows it, the ads are gone')
+    sync(P2); bk = [f for f in books() if f['owner'] == sub_of('buyer2@gmail.com')]; ok(len(bk) == 1 and json.loads(bk[0]['content'])['data']['set'].get('plan', {}).get('v', {}).get('stamp', '').startswith('L1.'), 'the Pro stamp for staff is written into the book, as with a key')
+    # a new phone of the same person (the same Play account, the same Google account): Pro without doing anything
+    P3 = device(b, PLAYCFG, init=play_js(T2)); P3.add_init_script("localStorage.getItem('__play_owned') || localStorage.setItem('__play_owned', JSON.stringify(['%s']))" % T2)
+    sign_in(P3, 'buyer2@gmail.com', URL + '?twa=secretword'); P3.wait_for_selector('#gUnlock'); P3.fill('#gUnlock', '11111'); P3.wait_for_selector('#app:not([hidden])'); P3.wait_for_timeout(500)
+    ok(plan_of(P3) == 'pro' and P3.is_hidden('#adz'), 'the buyer’s second phone is Pro as soon as it signs in with the same Google account')
+    # somebody else on a phone whose Play account owns that purchase: it is one account's
+    P4 = device(b, PLAYCFG, init=play_js(T2)); P4.add_init_script("localStorage.getItem('__play_owned') || localStorage.setItem('__play_owned', JSON.stringify(['%s']))" % T2)
+    start(P4, 'other@gmail.com'); P4.wait_for_timeout(600); ok(plan_of(P4) == 'free' and P4.is_visible('#adz'), 'another Google account on a phone that owns the purchase stays Free: one purchase is one account’s')
+    more(P4, 'Settings'); P4.click('[data-a=upgrade]'); P4.wait_for_selector(L + '[data-fa=buy]'); P4.evaluate("window.__play.mode = 'owned'"); P4.click(L + '[data-fa=buy]'); P4.wait_for_timeout(600)
+    ok('already belongs to another Google account' in (P4.text_content(L + '.ferr') or '') and plan_of(P4) == 'free', 'Buy says why: the purchase already belongs to another Google account')
+    # the License Key still works inside the app: the link opens the box; under it, small and grey, a way to support
+    P4.click(L + '[data-fa=showKey]'); P4.wait_for_timeout(200); t = P4.inner_text(L); kh = urllib.parse.unquote(P4.get_attribute(L + '[data-f=keyhelp] a', 'href'))
+    ok(P4.is_visible(L + '[data-k=key]') and P4.is_visible(L + '[data-go]') and not P4.is_visible(L + '[data-fa=showKey]') and P4.evaluate("document.activeElement.dataset.k") == 'key', 'a tap on “I have a License Key” opens the key box with the cursor in it, and the Activate button')
+    ok('Problem with your key? Contact support' in t and 'WhatsApp' not in t and '01700000000' not in t and P4.evaluate("parseFloat(getComputedStyle(document.querySelector('.layer:last-child .uph')).fontSize)") <= 12, 'under the box, small: “Problem with your key? Contact support” — no number, no word about getting a key')
+    ok(kh.startswith('https://wa.me/8801700000000?text=') and 'I need help with my Daily Hishab License Key' in kh and 'other@gmail.com' in kh and not re.search(r'buy|want|bkash|nagad|price|pay', kh.split('text=')[1].split('My Google account')[0], re.I) and P4.get_attribute(L + '[data-f=keyhelp] a', 'target') == '_blank', 'it opens WhatsApp as support: “I need help with my Daily Hishab License Key” and the Google e-mail — nothing about buying — %s' % kh); P4.wait_for_timeout(300); shot(P4, 'g12-upgrade-key-in-app')
+    G['lic']['DH-APPK-EY00-0000-0001'] = None; P4.fill(L + '[data-k=key]', 'DH-APPK-EY00-0000-0001'); P4.click(L + '[data-go]'); P4.wait_for_selector('#toast :text("Pro is active")', timeout=8000)
+    ok(plan_of(P4) == 'pro' and 'License Key active for other@gmail.com' in P4.inner_text('#main'), 'a License Key typed inside the app activates Pro there too')
+
+    # outside the app: a browser
+    W = device(b, dict(PLAYCFG, ADS={'FREE_APP_ONLY': False}), width=1280); sign_in(W, 'web@gmail.com'); W.wait_for_selector('#gPin'); ok('WhatsApp 01700000000' in W.inner_text('.gcard'), 'in a browser the set-up screen says how to get a key (UPGRADE_HELP)')
+    W.fill('#gPin', '11111'); W.fill('#gPin2', '11111'); W.click('[data-g=create]'); W.wait_for_selector('#app:not([hidden])'); W.click('#snav [data-nav=settings]'); W.wait_for_timeout(150)
+    ok('WhatsApp 01700000000' in W.inner_text('#main') and 'Contact support on WhatsApp' in W.inner_text('#main'), 'and so does Settings → Plan (Help & support is there too)'); W.click('[data-a=upgrade]'); W.wait_for_selector(L + 'a[href*="wa.me"]'); t = W.inner_text(L); href = W.get_attribute(L + 'a[href*="wa.me"]', 'href')
+    ok('Message us on WhatsApp' in t and 'WhatsApp 01700000000' in t and not W.locator(L + '[data-fa=buy]').count() and W.is_visible(L + '[data-k=key]') and W.is_visible(L + '[data-go]') and not W.locator(L + '[data-fa=showKey]:visible').count() and not W.locator(L + '[data-f=keyhelp]:visible').count(), 'the upgrade box has “Message us on WhatsApp” and the buying help — and no Google Play button (that exists only inside the app)')
+    ok(href.startswith('https://wa.me/8801700000000?text=') and 'web@gmail.com' in urllib.parse.unquote(href) and 'Daily Hishab Pro' in urllib.parse.unquote(href) and W.get_attribute(L + 'a[href*="wa.me"]', 'target') == '_blank', 'the button opens a WhatsApp chat with the seller’s number, the buyer’s Google e-mail already in the message — %s' % urllib.parse.unquote(href)); W.wait_for_timeout(450); shot(W, 'g11-upgrade-web')
+    ok(W.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1") and P1.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), 'no sideways scroll on either')
+    # the page to share outside the app
+    X = device(b, PLAYCFG); X.goto(URL + 'pro.html'); X.wait_for_selector('#wa:not([hidden])')
+    ok('WhatsApp 01700000000' in X.inner_text('#how') and X.get_attribute('#wa', 'href').startswith('https://wa.me/8801700000000?text=') and 'Upgrade to Pro' in X.inner_text('main'), 'pro.html — the page to share on Facebook or WhatsApp — shows how to get a key and the WhatsApp button, from config.js')
+    for page in ('index.html', 'about.html', 'privacy.html', 'js/gate.js', 'js/settings.js', 'manifest.webmanifest'):
+        body = X.evaluate("u => fetch(u).then(r => r.text())", URL + page); ok('pro.html' not in body, 'nothing of the app links to pro.html (%s)' % page)
 
     b.close()
 bad = [e for e in errs if 'favicon' not in e and 'Failed to load resource' not in e]

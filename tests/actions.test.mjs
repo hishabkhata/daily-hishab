@@ -483,3 +483,93 @@ test('Gift & Donation · an expense with a kind; Zakat and Donation are offered 
   ok(A.editEntry(ids.gift, { type: 'gift', gk: 'zakat', date: d(2), amount: 300, acc: Cash, reason: 'it was zakat' })); assert.equal(taxCalc(S.B, getD(), T, y).don, 7301);
   ok(A.editEntry(ids.gift, { type: 'expense', date: d(2), amount: 300, acc: Cash, cat: cat('Food'), reason: 'not a gift' })); assert.equal(S.B.tx[ids.gift].gk, undefined); assert.equal(taxCalc(S.B, getD(), T, y).don, 7001); assert.equal(S2().exp, 8001);
 });
+
+// BUILD 30 — SPLIT: one amount, several purposes, on any entry that moves money. The form sends one part for the entry
+// itself and one for each line (A.saveParts); each part is an entry of its own type, so every figure follows the usual rules.
+test('Split · ৳2,000 paid to someone = a ৳1,000 expense + a ৳1,000 loan; money in; mixed types; all or nothing', () => {
+  const d = n => '2026-12-' + String(n).padStart(2, '0'), Cash = acc('Cash');
+  const who = ok(A.addPerson({ name: 'Split Karim' })).id, inv = ok(A.addInvestment({ name: 'Split share' })).id;
+  const nw = () => balances(S.B, getD()).netWorth, sum = () => periodSummary(S.B, getD(), '0000-01-01', '9999-12-31'), cash = () => getD().acc[Cash];
+  ok(A.addEntry({ type: 'income', date: d(1), amount: 50000, acc: Cash, cat: cat('Salary', 'income'), desc: 'split seed' }));
+  // 1. the user's case
+  let c0 = cash(), s0 = sum(), n0 = nw();
+  const base = { date: d(8), acc: Cash, person: who, desc: 'Split pay' };
+  const r = ok(A.saveParts([Object.assign({ type: 'expense', amount: 1000, cat: cat('Household'), fee: 20 }, base), { type: 'loan_given', name: 'Loan to Split Karim', amount: 1000, person: who, acc: Cash, date: d(8), fee: 0 }]));
+  assert.equal(r.ids.length, 2); assert.ok(r.grp); r.ids.forEach(i => assert.equal(S.B.tx[i].grp, r.grp));
+  near(c0 - cash(), 2020, 'cash went down by the whole payment and its fee'); near(sum().exp - s0.exp, 1020, 'only the expense part (and the fee) is an expense'); near(n0 - nw(), 1020, 'net worth moves by the expense only: the loan is still his debt');
+  let st = standing(S.B, getD(), who); near(st.recv, 1000, 'he owes the loan'); near(st.pay, 0, 'nothing is owed to him');
+  assert.equal(list('tx').filter(t => t.link === r.ids[0] && t.kind === 'fee' && isLive(t)).length, 1, 'the fee is charged once, with the first part');
+  // 2. six types in one payment: an expense, a gift, a bill, a payment of dues, a loan repayment, an investment
+  ok(A.addEntry({ type: 'add_payable', date: d(8), amount: 700, person: who, cat: cat('Shopping') })); const took = ok(A.addLoan({ name: 'Split dhar', type: 'received', person: who, amount: 5000, acc: Cash, date: d(8) })).id;
+  c0 = cash(); s0 = sum(); n0 = nw();
+  const p6 = ok(A.saveParts([{ type: 'expense', date: d(9), amount: 500, acc: Cash, cat: cat('Food') }, { type: 'gift', gk: 'zakat', date: d(9), amount: 500, acc: Cash }, { type: 'pay_bill', date: d(9), amount: 800, acc: Cash, cat: cat('Household') },
+    { type: 'make_payment', date: d(9), amount: 700, acc: Cash, person: who }, { type: 'loan_repay_paid', link: took, date: d(9), amount: 2000, acc: Cash }, { type: 'new_investment', date: d(9), amount: 1500, acc: Cash, inv }]));
+  assert.deepEqual(p6.ids.map(i => S.B.tx[i].type), ['expense', 'gift', 'pay_bill', 'make_payment', 'loan_repay_paid', 'new_investment']); assert.equal(S.B.tx[p6.ids[1]].gk, 'zakat');
+  near(c0 - cash(), 6000, 'cash −6,000'); near(sum().exp - s0.exp, 2500, 'expense + gift + bill + the payable that is paid — not the loan repayment, not the investment'); near(n0 - nw(), 1800, 'net worth moves by the expense, the gift and the bill: the ৳700 payable was a debt already when it was booked');
+  st = standing(S.B, getD(), who); near(st.payDue, 0, 'the dues are cleared'); near(st.payLoan, 3000, 'the loan is 3,000'); near(getD().inv[inv].cap, 1500, 'the investment holds 1,500');
+  // 3. money in: ৳10,000 received = ৳6,000 income + a ৳4,000 loan taken
+  c0 = cash(); s0 = sum(); n0 = nw();
+  ok(A.saveParts([{ type: 'income', date: d(10), amount: 6000, acc: Cash, cat: cat('Salary', 'income') }, { type: 'loan_received', name: 'Split hand loan', amount: 4000, person: who, acc: Cash, date: d(10) }]));
+  near(cash() - c0, 10000, 'cash +10,000'); near(sum().inc - s0.inc, 6000, 'income +6,000 only'); near(nw() - n0, 6000, 'net worth +6,000 only');
+  // 4. all or nothing: one bad part and none is saved
+  const before = list('tx').length, c1 = cash();
+  assert.match(A.saveParts([{ type: 'expense', date: d(11), amount: 300, acc: Cash, cat: cat('Food') }, { type: 'loan_repay_paid', link: took, date: d(11), amount: 9999, acc: Cash }]).error, /exceeds the remaining 3000/);
+  assert.match(A.saveParts([{ type: 'expense', date: d(11), amount: 300, acc: Cash }, { type: 'new_investment', date: d(11), amount: 100, acc: Cash }]).error, /Select an investment/);
+  assert.equal(list('tx').length, before); near(cash(), c1, 'nothing was saved');
+  // 5. each part is an entry: one can be reversed on its own and the others stay
+  ok(A.reverseEntry(p6.ids[1])); assert.equal(isLive(S.B.tx[p6.ids[0]]), true); assert.equal(isLive(S.B.tx[p6.ids[1]]), false);
+});
+
+// BUILD 30 — INTEREST: of an FDR, of a deposit, or of a bank account itself. Ticked "Transfer to Payable" it is not income but a
+// payable (Interest to give away); a Gift & Donation paid from it clears the payable and is not an expense.
+test('Interest · of any deposit or account; kept as a payable it is no income; a gift from it is no expense and clears the payable', () => {
+  const d = n => '2026-12-' + String(n).padStart(2, '0'), Cash = acc('Cash'), B = () => S.B;
+  const nw = () => balances(B(), getD()).netWorth, sum = () => periodSummary(B(), getD(), '0000-01-01', '9999-12-31'), cash = () => getD().acc[Cash];
+  const dep = S.B.tx[ok(A.saveParts([{ type: 'new_deposit', name: 'Int DPS', amount: 10000, acc: Cash, date: d(1) }])).ids[0]].link, fdr = S.B.tx[ok(A.saveParts([{ type: 'new_fdr', name: 'Int FDR', amount: 20000, acc: Cash, date: d(1) }])).ids[0]].link;
+  // 1. ordinary interest of a deposit (it was only for an FDR before): income, and counted on the deposit
+  let c0 = cash(), s0 = sum(), n0 = nw();
+  const i1 = ok(A.saveParts([{ type: 'fdr_interest', link: dep, amount: 500, acc: Cash, date: d(2) }])).ids[0];
+  assert.equal(S.B.tx[i1].desc, 'Deposit Interest: Int DPS'); near(getD().dep[dep].interest, 500, 'interest of the deposit'); near(cash() - c0, 500, 'cash'); near(sum().inc - s0.inc, 500, 'income'); near(nw() - n0, 500, 'net worth');
+  assert.equal(S.B.tx[ok(A.saveParts([{ type: 'fdr_interest', link: fdr, amount: 100, acc: Cash, date: d(2) }])).ids[0]].desc, 'FDR Interest: Int FDR'); near(getD().fdr[fdr].interest, 100, 'interest of the FDR');
+  assert.match(A.saveParts([{ type: 'fdr_interest', link: 'nope', amount: 5, acc: Cash, date: d(2) }]).error, /not found/);
+  // 2. interest of a bank account itself (no deposit), transferred to Payable: the money comes in — and nothing else moves
+  c0 = cash(); s0 = sum(); n0 = nw(); const taxInt = () => taxNet(B(), getD(), '2026-07-01', '2027-06-30').cats['Interest Received'].inc, t0 = taxInt();
+  const held = ok(A.saveParts([{ type: 'fdr_interest', link: '', amount: 300, acc: Cash, date: d(3), hold: true }])).ids[0];
+  assert.equal(S.B.tx[held].hold, 1); assert.ok(!S.B.tx[held].link, 'no deposit is linked'); assert.equal(S.B.tx[held].desc, 'Interest received');
+  near(cash() - c0, 300, 'the money is in the account'); near(sum().inc - s0.inc, 0, 'it is not income'); near(nw() - n0, 0, 'net worth does not rise: it is owed away');
+  near(getD().intPay, 300, 'Interest to give away'); near(balances(B(), getD()).intPay, 300, 'a liability in the balances');
+  assert.ok(!incomeRows(B(), getD(), d(1), d(31)).rows.some(r => r.t.id === held), 'not on the Income page');
+  near(taxInt() - t0, 300, 'the tax report still counts it: by law interest is income');
+  // 3. given away: a gift paid from it — cash goes out, the payable goes down, and it is no expense
+  c0 = cash(); s0 = sum(); n0 = nw();
+  assert.match(A.addEntry({ type: 'gift', gk: 'sadaqah', date: d(4), amount: 301, acc: Cash, rel: true }).error, /Only 300 of interest is kept as payable/);
+  const g = ok(A.addEntry({ type: 'gift', gk: 'sadaqah', date: d(4), amount: 200, acc: Cash, rel: true, prj: '' })).id;
+  assert.equal(S.B.tx[g].rel, 1); near(c0 - cash(), 200, 'cash'); near(sum().exp - s0.exp, 0, 'not an expense'); near(nw() - n0, 0, 'net worth is unchanged: a debt was paid'); near(getD().intPay, 100, 'still to give away');
+  assert.ok(!expenseRows(B(), getD(), d(1), d(31), {}).some(r => r.t.id === g), 'not on the Expense page'); assert.ok(expenseRows(B(), getD(), d(1), d(31), { tax: true }).some(r => r.t.id === g), 'the tax report lists it as a gift');
+  // an ordinary gift beside it is an expense as always
+  s0 = sum(); ok(A.addEntry({ type: 'gift', gk: 'gift', date: d(4), amount: 50, acc: Cash })); near(sum().exp - s0.exp, 50, 'an ordinary gift'); near(getD().intPay, 100, 'the payable is untouched by it');
+  // 4. what is given away cannot be pulled from under the gift
+  assert.match(A.reverseEntry(held).error, /already given away/);
+  const ed = (i, o) => A.editEntry(i, Object.assign({ reason: 'test', date: d(3), acc: Cash }, o));
+  assert.match(ed(held, { type: 'fdr_interest', link: '', amount: 150, hold: true }).error, /200 is already given away/); assert.match(ed(held, { type: 'fdr_interest', link: '', amount: 300, hold: false }).error, /already given away/);
+  ok(ed(held, { type: 'fdr_interest', link: '', amount: 250, hold: true })); near(getD().intPay, 50, 'lowered to 250: 50 left');
+  // the gift can be edited: it gives its own part back first
+  assert.match(ed(g, { type: 'gift', gk: 'sadaqah', amount: 260, rel: true, date: d(4) }).error, /Only 250/); ok(ed(g, { type: 'gift', gk: 'sadaqah', amount: 250, rel: true, date: d(4) })); near(getD().intPay, 0, 'all given away');
+  assert.match(A.addEntry({ type: 'gift', gk: 'sadaqah', date: d(5), amount: 10, acc: Cash, rel: true }).error, /No interest is kept as payable/);
+  // unticked, the gift is an ordinary expense again and the payable is back
+  s0 = sum(); ok(ed(g, { type: 'gift', gk: 'sadaqah', amount: 250, rel: false, date: d(4) })); near(sum().exp - s0.exp, 250, 'an expense now'); near(getD().intPay, 250, 'the payable is back');
+  // 5. reversing: the gift first, then the interest
+  ok(A.reverseEntry(held)); near(getD().intPay, 0, 'reversed'); near(nw(), nw(), 'ok');
+  assert.match(A.reverseEntry(S.B.tx[list('tx').find(t => t.link === dep && t.type === 'new_deposit').id].id).error, /Reverse the interest and withdrawal entries of this deposit first/);
+});
+test('Gift kinds · Sadaqah, Gift / Hadiah, Donation / Dan, Zakat — “Other” only on the old entry that has it', async () => {
+  const L = await import('../docs/js/ledger.js'), Cash = acc('Cash');
+  assert.deepEqual(L.GIFT_KINDS.map(k => k[1]), ['Sadaqah', 'Gift / Hadiah', 'Donation / Dan', 'Zakat']);
+  const n = ok(A.addEntry({ type: 'gift', gk: 'other', date: '2026-12-06', amount: 10, acc: Cash })).id; assert.equal(S.B.tx[n].gk, 'donation', 'a new entry cannot be “Other”');
+  const g = ok(A.addEntry({ type: 'gift', gk: 'gift', date: '2026-12-06', amount: 20, acc: Cash })).id; assert.equal(L.typeOf(S.B.tx[g]), 'Gift / Hadiah (Gift & Donation)'); assert.equal(S.B.tx[g].desc, 'Gift / Hadiah');
+  patch('tx', g, { gk: 'other' });                                   // an entry made before build 30
+  assert.equal(L.giftKind(S.B.tx[g]), 'Other', 'its name is still shown');
+  ok(A.editEntry(g, { type: 'gift', gk: 'other', date: '2026-12-06', amount: 25, acc: Cash, reason: 'amount' })); assert.equal(S.B.tx[g].gk, 'other', 'an edit that leaves the kind keeps it');
+  ok(A.editEntry(g, { type: 'gift', gk: 'zakat', date: '2026-12-06', amount: 25, acc: Cash, reason: 'kind' })); assert.equal(S.B.tx[g].gk, 'zakat');
+  ok(A.editEntry(g, { type: 'gift', gk: 'other', date: '2026-12-06', amount: 25, acc: Cash, reason: 'back' })); assert.equal(S.B.tx[g].gk, 'donation', 'once changed, it cannot go back to “Other”');
+});

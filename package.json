@@ -9,6 +9,8 @@
     "test:browser": "python3 tests/browser/walk.py && python3 tests/browser/google.py",
     "test:speed": "python3 tests/browser/speed.py",
     "test:qc": "python3 tests/browser/qc.py",
+    "test:split": "python3 tests/browser/split.py",
+    "test:form": "python3 tests/browser/form30.py",
     "test:update": "python3 tests/browser/update.py",
     "test:excel": "python3 tests/browser/excel.py"
   }

@@ -5,6 +5,8 @@
 //      secret for that, and a secret cannot live in a web page — so it lives here, in Script Properties.
 //   2. License Keys: activate a key for a Google account, tell the app whether an account is Pro, and sign the
 //      "Pro" stamp that lets an owner's staff run without ads.
+//   3. Google Play purchases (build 30): a purchase made inside the Android app is checked with Google, written
+//      as a licence for the buyer's Google account, and acknowledged to Google. Refunds take the licence back.
 // It never sees or stores any customer's accounting data.
 //
 // It uses the SAME "Licenses" sheet and key format as v3 — keys you already sold keep working, and every
@@ -15,7 +17,7 @@
 var REG = { MAX_FAILS_PER_HOUR: 10, KEY_PREFIX: 'DH' };
 var REG_COLS_ = ['LicenseId', 'KeyHash', 'Sub', 'Email', 'ActivatedAt', 'DatabaseId', 'Status', 'UpdatedAt'];
 
-function doGet() { return REG_json_({ ok: true, service: 'Daily Hishab Registry', version: '1.1' }); }
+function doGet() { return REG_json_({ ok: true, service: 'Daily Hishab Registry', version: '1.2' }); }
 function doPost(e) {
   var out;
   try { out = REG_handle_(JSON.parse(e.postData.contents)); }
@@ -133,6 +135,7 @@ function REG_handle_(req) {
     if (String(mine0.DatabaseId) !== String(req.bookId)) { var t0 = REG_rows_(); REG_update_(t0, REG_mine_(t0, id.sub), { DatabaseId: req.bookId, UpdatedAt: new Date() }); }
     return { ok: true, stamp: REG_stamp_(String(mine0.LicenseId), String(req.bookId)) };
   }
+  if (action === 'play') return REG_playClaim_(id, req);
   if (action !== 'activate') return { ok: false, error: 'Unknown action', code: 'BAD_ACTION' };
 
   var lock = LockService.getScriptLock();
@@ -150,6 +153,95 @@ function REG_handle_(req) {
     REG_update_(t, hit, { Sub: id.sub, Email: id.email, ActivatedAt: now, Status: 'Active', UpdatedAt: now });
     return { ok: true, pro: true, licenseId: String(hit.LicenseId) };
   } finally { lock.releaseLock(); }
+}
+
+// ---------------- Google Play purchases ----------------
+// Pro bought inside the Android app with Google Play Billing. The app sends the PURCHASE TOKEN Google Play gave it. Nothing
+// the phone says is believed: the Registry asks Google itself (Google Play Developer API) whether that token is a real,
+// paid purchase of the Pro product of this app. Then it
+//   · writes a row in "Licenses" for the signed-in Google account — the same sheet and the same columns as a License Key
+//     (LicenseId starts with P; KeyHash is a fingerprint of the token), so everything else works as for a key: Pro on
+//     every device of that account, the stamp for staff, REG_revoke;
+//   · notes the order in the sheet "PlayOrders" (order number, date, e-mail) for your own records;
+//   · ACKNOWLEDGES the purchase to Google. A purchase that is not acknowledged within three days is refunded by Google.
+// One purchase belongs to one Google account: the first that claims it.
+// Script Properties:  PLAY_PACKAGE = the Android Package ID (e.g. bd.dailyhishab.app)
+//                     PLAY_PRODUCT_ID = the one-time product of Play Console (the same as in config.js)
+//                     PLAY_SERVICE_ACCOUNT = the whole text of the JSON key file of a Google Cloud service account that
+//                     was invited in Play Console → Users and permissions (see README, "Google Play purchase").
+function REG_playToken_() {             // an access token for the Google Play Developer API (kept for 50 minutes)
+  var c = CacheService.getScriptCache(), tok = c.get('play_at'); if (tok) return tok;
+  var sa = null; try { sa = JSON.parse(REG_prop_('PLAY_SERVICE_ACCOUNT')); } catch (e) { sa = null; }
+  if (!sa || !sa.client_email || !sa.private_key) return '';
+  var now = Math.floor(Date.now() / 1000), enc = function (o) { return Utilities.base64EncodeWebSafe(JSON.stringify(o)).replace(/=+$/, ''); };
+  var input = enc({ alg: 'RS256', typ: 'JWT' }) + '.' + enc({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/androidpublisher', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 });
+  var sig; try { sig = Utilities.computeRsaSha256Signature(input, sa.private_key); } catch (e) { return ''; }
+  var r = UrlFetchApp.fetch('https://oauth2.googleapis.com/token', { method: 'post', payload: { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: input + '.' + Utilities.base64EncodeWebSafe(sig).replace(/=+$/, '') }, muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) return '';
+  try { tok = JSON.parse(r.getContentText()).access_token || ''; } catch (e) { tok = ''; }
+  if (tok) c.put('play_at', tok, 3000);
+  return tok;
+}
+function REG_play_(method, path, body) { // one call to the Google Play Developer API → { code, body }; code 0 = could not sign in
+  var tok = REG_playToken_(); if (!tok) return { code: 0, body: {} };
+  var opt = { method: method, headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true };
+  if (body) { opt.contentType = 'application/json'; opt.payload = JSON.stringify(body); }
+  var r = UrlFetchApp.fetch('https://androidpublisher.googleapis.com/androidpublisher/v3/applications/' + encodeURIComponent(REG_prop_('PLAY_PACKAGE')) + path, opt), b = {};
+  try { b = JSON.parse(r.getContentText() || '{}'); } catch (e) { b = {}; }
+  return { code: r.getResponseCode(), body: b };
+}
+function REG_playHash_(token) { return REG_sha_('dh-play|' + token); }
+function REG_playOrder_(row) {
+  var ss = REG_ss_(), s = ss.getSheetByName('PlayOrders') || ss.insertSheet('PlayOrders');
+  if (s.getLastRow() === 0) s.getRange(1, 1, 1, 6).setValues([['LicenseId', 'OrderId', 'PurchasedAt', 'Email', 'Region', 'Note']]).setFontWeight('bold');
+  s.getRange(s.getLastRow() + 1, 1, 1, 6).setValues([row]);
+}
+function REG_playClaim_(id, req) {
+  var product = REG_prop_('PLAY_PRODUCT_ID'), token = String(req.purchaseToken || '');
+  if (!product || !REG_prop_('PLAY_PACKAGE') || !REG_prop_('PLAY_SERVICE_ACCOUNT')) return { ok: false, error: 'Google Play purchases are not set up on the licence server yet.', code: 'PLAY_NOT_SET' };
+  if (!/^[A-Za-z0-9._\-]{16,800}$/.test(token)) return { ok: false, error: 'Not a Google Play purchase', code: 'BAD_REQUEST' };
+  if (req.productId && String(req.productId) !== product) return { ok: false, error: 'This purchase is for another product', code: 'INVALID_PURCHASE' };
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { ok: false, error: 'License server busy, try again', code: 'BUSY' };
+  try {
+    var cache = CacheService.getScriptCache(), fk = 'reg_fail_' + id.sub, fails = parseInt(cache.get(fk) || '0', 10);
+    if (fails >= REG.MAX_FAILS_PER_HOUR) return { ok: false, error: 'Too many attempts. Try again in an hour.', code: 'RATE_LIMIT' };
+    var t = REG_rows_(), hash = REG_playHash_(token), hit = t.rows.filter(function (r) { return r.KeyHash === hash; })[0];
+    if (hit && hit.Sub && String(hit.Sub) !== id.sub) return { ok: false, error: 'This Google Play purchase already belongs to another Google account. Sign in to Daily Hishab with that account.', code: 'ALREADY_ACTIVATED' };
+    var path = '/purchases/products/' + encodeURIComponent(product) + '/tokens/' + encodeURIComponent(token), g = REG_play_('get', path);
+    if (g.code === 0 || g.code === 401 || g.code === 403) return { ok: false, error: 'The licence server cannot read Google Play purchases yet (service account). Your payment is safe — try again later.', code: 'PLAY_AUTH' };
+    if (g.code >= 500) return { ok: false, error: 'Google Play did not answer. Try again in a moment.', code: 'BUSY' };
+    if (g.code !== 200) { cache.put(fk, String(fails + 1), 3600); return { ok: false, error: 'Google Play does not know this purchase', code: 'INVALID_PURCHASE' }; }
+    var state = parseInt(g.body.purchaseState, 10) || 0, now = new Date();      // 0 purchased · 1 cancelled · 2 pending
+    if (state === 2) return { ok: false, pending: true, error: 'The payment is not finished yet. Pro starts as soon as Google Play confirms it.', code: 'PENDING' };
+    if (state !== 0) { if (hit && hit.Status === 'Active') REG_update_(t, hit, { Status: 'Revoked', UpdatedAt: now }); return { ok: false, error: 'This purchase was cancelled or refunded', code: 'CANCELLED' }; }
+    if (hit && hit.Status === 'Revoked') return { ok: false, error: 'This purchase was refunded or taken back', code: 'REVOKED' };
+    var lid;
+    if (hit) lid = String(hit.LicenseId);
+    else {
+      lid = 'P' + Utilities.formatDate(now, 'GMT', 'yyMMdd') + '-' + Utilities.getUuid().slice(0, 8).toUpperCase();
+      var row = { LicenseId: lid, KeyHash: hash, Sub: id.sub, Email: id.email, ActivatedAt: now, DatabaseId: '', Status: 'Active', UpdatedAt: now };
+      t.sheet.getRange(t.sheet.getLastRow() + 1, 1, 1, t.header.length).setValues([t.header.map(function (k) { return row.hasOwnProperty(k) ? row[k] : ''; })]);
+      REG_playOrder_([lid, String(g.body.orderId || ''), new Date(parseInt(g.body.purchaseTimeMillis, 10) || now.getTime()), id.email, String(g.body.regionCode || ''), String(g.body.purchaseType) === '0' ? 'test purchase' : '']);
+    }
+    var acked = parseInt(g.body.acknowledgementState, 10) === 1;
+    if (!acked) { var a = REG_play_('post', path + ':acknowledge', {}); acked = a.code >= 200 && a.code < 300; }
+    var mine = REG_mine_(REG_rows_(), id.sub);                       // the account's licence (an earlier key stays the first)
+    return { ok: true, pro: true, licenseId: String(mine ? mine.LicenseId : lid), acknowledged: acked, source: 'play' };
+  } finally { lock.releaseLock(); }
+}
+// Refunds and charge-backs: Google lists them ("voided purchases"). Each one takes its licence back — the account is
+// Free again at its next sign-in refresh (within the hour). Run REG_playTrigger once: it runs this every night.
+function REG_playRefunds() {
+  var g = REG_play_('get', '/purchases/voidedpurchases?maxResults=1000&startTime=' + (Date.now() - 29 * 86400000));
+  if (g.code !== 200) { Logger.log('Google Play refunds could not be read (' + g.code + ').'); return 'Error ' + g.code; }
+  var t = REG_rows_(), n = 0;
+  (g.body.voidedPurchases || []).forEach(function (v) {
+    var hash = REG_playHash_(String(v.purchaseToken || '')), r = t.rows.filter(function (x) { return x.KeyHash === hash && x.Status === 'Active'; })[0];
+    if (r) { REG_update_(t, r, { Status: 'Revoked', UpdatedAt: new Date() }); r.Status = 'Revoked'; n++; }
+  });
+  Logger.log(n + ' licence(s) taken back for refunded Google Play purchases.');
+  return n + ' revoked';
 }
 
 // ---------------- run these from the editor ----------------
@@ -185,6 +277,26 @@ function REG_generateLicenses(count) {
   issued.getRange(issued.getLastRow() + 1, 1, keys.length, 3).setValues(keys);
   Logger.log(count + ' keys created. Copy them from the sheet "IssuedKeys" to your sales records, then delete that sheet.');
   return count;
+}
+// 3. Google Play purchases. Fill the Script Properties PLAY_PACKAGE, PLAY_PRODUCT_ID and PLAY_SERVICE_ACCOUNT, then run
+//    REG_playCheck: the log says whether Google lets this server read the purchases of your app, or what is missing.
+function REG_playCheck() {
+  var miss = ['PLAY_PACKAGE', 'PLAY_PRODUCT_ID', 'PLAY_SERVICE_ACCOUNT'].filter(function (k) { return !REG_prop_(k); }), msg;
+  if (miss.length) msg = 'Fill these Script Properties first: ' + miss.join(', ');
+  else {
+    CacheService.getScriptCache().remove('play_at');
+    if (!REG_playToken_()) msg = 'Google did not accept the service account. PLAY_SERVICE_ACCOUNT must be the WHOLE text of the JSON key file (it starts with { and has "client_email" and "private_key").';
+    else { var g = REG_play_('get', '/purchases/products/' + encodeURIComponent(REG_prop_('PLAY_PRODUCT_ID')) + '/tokens/check-check-check-check');
+      msg = g.code === 401 || g.code === 403 ? 'The service account is not allowed yet (' + g.code + '). In Play Console → Users and permissions invite its e-mail address for this app with "View financial data" and "Manage orders and subscriptions". A new permission can take some hours to work.'
+        : 'Google Play access works (Google answered ' + g.code + ' to a made-up purchase, as it should). Purchases can be confirmed.'; }
+  }
+  Logger.log(msg); return msg;
+}
+//    Then run REG_playTrigger once: every night the refunded purchases lose their licence.
+function REG_playTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'REG_playRefunds') ScriptApp.deleteTrigger(tr); });
+  ScriptApp.newTrigger('REG_playRefunds').timeBased().everyDays(1).atHour(3).create();
+  Logger.log('REG_playRefunds will run every night.');
 }
 // Take a licence back (refund, abuse): the account becomes Free at its next sign-in refresh (within the hour).
 function REG_revoke(licenseId) {
